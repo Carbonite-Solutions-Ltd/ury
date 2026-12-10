@@ -19,6 +19,7 @@ import {
   Coffee,
 
   Landmark,
+  LayoutGrid,
 } from 'lucide-react';
 import { Card, CardContent, Badge } from '../components/ui';
 import { Button } from '../components/ui/button';
@@ -31,6 +32,10 @@ import { usePOSStore } from '../store/pos-store';
 import { useRootStore } from '../store/root-store';
 import { canSeeAdminReports } from '../lib/role-utils';
 import {
+  MenuEngineeringView,
+  printMenuEngineeringReport,
+} from '../components/reports/MenuEngineeringView';
+import {
   getCourseSales,
   getMealPeriodSales,
   getPaymentModeInvoices,
@@ -40,6 +45,8 @@ import {
   getSalesByCashier,
   getSalesByCategory,
   getTopBottomItems,
+  getMenuEngineering,
+  type MenuEngineeringResponse,
   getMyShiftSummary,
   getShiftHistory,
   getShiftSchedule,
@@ -112,6 +119,7 @@ type ReportTab =
   | 'payment-methods'
   | 'by-category'
   | 'top-bottom'
+  | 'menu-engineering'
   | 'merges'
   | 'transfers'
   | 'splits';
@@ -180,6 +188,12 @@ export default function Reports() {
     useState<TransferReportResponse | null>(null);
   const [paymentSplits, setPaymentSplits] =
     useState<PaymentSplitsResponse | null>(null);
+  const [menuEngineering, setMenuEngineering] =
+    useState<MenuEngineeringResponse | null>(null);
+  // Item Groups the Menu Engineering analysis is restricted to ([] = all).
+  const [meGroups, setMeGroups] = useState<string[]>([]);
+  // Leave items with an implausible food cost out of the classification.
+  const [meExcludeSuspect, setMeExcludeSuspect] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const { terminalName } = usePOSStore();
@@ -197,6 +211,7 @@ export default function Reports() {
     activeTab === 'payment-methods' ||
     activeTab === 'by-category' ||
     activeTab === 'top-bottom' ||
+    activeTab === 'menu-engineering' ||
     activeTab === 'merges' ||
     activeTab === 'transfers' ||
     activeTab === 'splits' ||
@@ -225,6 +240,8 @@ export default function Reports() {
       fetchSalesByCategory();
     } else if (activeTab === 'top-bottom') {
       fetchTopBottom();
+    } else if (activeTab === 'menu-engineering') {
+      fetchMenuEngineering();
     } else if (activeTab === 'merges') {
       fetchMergeReport();
     } else if (activeTab === 'transfers') {
@@ -241,6 +258,8 @@ export default function Reports() {
     terminalName,
     shiftView,
     scheduleWeekStart,
+    meGroups,
+    meExcludeSuspect,
   ]);
 
   const fetchDashboardStats = async () => {
@@ -416,6 +435,29 @@ export default function Reports() {
     }
   };
 
+  // `silent` refetches without the full-page spinner, so saving a plate
+  // cost doesn't unmount the table (and lose its search / filter).
+  const fetchMenuEngineering = async (silent = false) => {
+    if (!silent) setLoading(true);
+    setError(null);
+    try {
+      setMenuEngineering(
+        await getMenuEngineering({
+          from_date: fromDate,
+          to_date: toDate,
+          item_groups: meGroups,
+          exclude_suspect: meExcludeSuspect,
+        })
+      );
+    } catch (err) {
+      setError(
+        extractFrappeServerError(err, 'Failed to fetch menu engineering').message
+      );
+    } finally {
+      if (!silent) setLoading(false);
+    }
+  };
+
   const fetchTopBottom = async () => {
     setLoading(true);
     setError(null);
@@ -495,6 +537,7 @@ export default function Reports() {
     else if (activeTab === 'by-cashier') fetchSalesByCashier();
     else if (activeTab === 'by-category') fetchSalesByCategory();
     else if (activeTab === 'top-bottom') fetchTopBottom();
+    else if (activeTab === 'menu-engineering') fetchMenuEngineering();
     else if (activeTab === 'merges') fetchMergeReport();
     else if (activeTab === 'transfers') fetchTransferReport();
     else if (activeTab === 'splits') fetchPaymentSplits();
@@ -873,6 +916,21 @@ export default function Reports() {
                 Print / PDF
               </Button>
             )}
+            {activeTab === 'menu-engineering' && (
+              <Button
+                variant="default"
+                size="sm"
+                onClick={() =>
+                  menuEngineering
+                    ? printMenuEngineeringReport(menuEngineering)
+                    : showToast.error('Nothing to print yet')
+                }
+                disabled={!menuEngineering?.items.length}
+              >
+                <Printer className="w-4 h-4 mr-2" />
+                Print / PDF
+              </Button>
+            )}
             {activeTab === 'covers' && (
               <Button
                 variant="default"
@@ -957,6 +1015,12 @@ export default function Reports() {
                   label="Top / Bottom Items"
                 />
                 <TabButton
+                  active={activeTab === 'menu-engineering'}
+                  onClick={() => setActiveTab('menu-engineering')}
+                  icon={<LayoutGrid className="w-5 h-5" />}
+                  label="Menu Engineering"
+                />
+                <TabButton
                   active={activeTab === 'merges'}
                   onClick={() => setActiveTab('merges')}
                   icon={<GitMerge className="w-5 h-5" />}
@@ -1022,6 +1086,15 @@ export default function Reports() {
           <SalesByCategoryView report={salesByCategory} />
         ) : activeTab === 'top-bottom' ? (
           <TopBottomView report={topBottom} />
+        ) : activeTab === 'menu-engineering' ? (
+          <MenuEngineeringView
+            report={menuEngineering}
+            selectedGroups={meGroups}
+            onGroupsChange={setMeGroups}
+            excludeSuspect={meExcludeSuspect}
+            onExcludeSuspectChange={setMeExcludeSuspect}
+            onCostSaved={() => fetchMenuEngineering(true)}
+          />
         ) : activeTab === 'merges' ? (
           <MergeReportView report={mergeReport} />
         ) : activeTab === 'transfers' ? (

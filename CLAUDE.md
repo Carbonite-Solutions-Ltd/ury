@@ -222,6 +222,61 @@ Facts from that pack that affect URY code today:
 
 Running record of bugs fixed and non-obvious traps discovered. Add new entries at the top. Each entry should answer: what went wrong, why, where it was fixed, how it was verified.
 
+### 2026-12-10 (round 2) — Menu Engineering: "Leave out suspect costs" switch + in-report explainers
+- **Why (pre-merge audit):** the calculations were right, but 26 of 182 costed items in Nov 2026 had an implausible food cost: drinks at ₵0.01/glass, coffee at 693% of its price. They carried ₵49,082 of ₵705,541 revenue and pulled the averages: avg CM ₵67.37 with them vs ₵82.06 without, food cost 31.6% vs 28.9%. Only 3 other items changed class. The audit also confirmed that revenue reconciles to the invoices' own `base_net_total` to the pesewa.
+- **Switch:** new `get_menu_engineering(..., exclude_suspect=1)`, on by default. Pure helper `is_suspect_food_cost(unit_cost, qty, revenue)`: suspect when cost is under 3% or over 100% of the average price (band edges are kept), or when there is no positive price. Suspect items leave the classification and totals and come back as `suspect` / `suspect_revenue` / `suspect_band`. The screen lists them in a "Set aside" card with an inline cost editor; fixing the cost moves the item back into the analysis. The printout names them.
+- **⚠ The plate-cost live test now runs with `exclude_suspect=0`.** Its fixed 12.34 test cost could land outside the band for whichever item is picked, moving the item into `suspect` and failing for the wrong reason.
+- **Explainers:** a collapsible "How to read this report" panel (open the first time; the collapse is remembered in localStorage `ury_menu_engineering_guide_open`), plus (i) tips on the stat tiles, the matrix, the cost source, the switch and the key columns. All the wording lives in one `EXPLAIN` map.
+  - `InfoTip` opens on hover and on tap (tablets have no hover).
+  - Its bubble is `position: fixed` so the table's horizontal scroller can't clip it.
+  - It is a `span role="button"`, not a `<button>`, because it sits inside the quadrant cards, which are buttons.
+- **Verified:** **31/31 tests** (+6 band cases, +1 live check that the switch partitions items exactly and revenue adds back up). `tsc` 0 errors. ESLint shows the same 1 react-refresh warning. `yarn build` clean, with the new copy in the bundle. **Not seen in a browser.**
+- **Deploy:** `bench restart` + redeploy the `pos/` build. No migrate.
+
+### 2026-12-10 — Menu Engineering report on the POS Reports page (from the client's spreadsheet)
+- **Ask (user):** rebuild the client's "Menu Engineering 2.csv" inside the POS. They wanted a Reports tab, not a Frappe report.
+- **The sheet is the classic Kasavana-Smith model, and the report reproduces it column for column:**
+  - Number sold B, menu mix C = B/N, food cost D, price E.
+  - Item CM F = E−D, menu cost G, revenue H, menu CM L.
+  - Average CM O = M/N. An item's CM category is **High when F ≥ O**.
+  - Popularity threshold Q = (100%/items)×70%. An item's MM category is **High when C ≥ Q**.
+  - Classification: Star (High/High), Plowhorse (Low CM, High MM), Puzzle (High CM, Low MM), Dog (Low/Low). Food cost % K = I/J.
+  - The first unit test feeds in the sheet's 7 rows and asserts every total (N 1,720, I 7,521.50, J 19,336.50, M 11,815, O 6.87, Q 10%, K 0.39) and every row's class.
+- **Price is the average realised price EX-VAT** (`base_net_amount / qty`). Every POS tax row on this site has `included_in_print_rate = 1`, so the gross `amount` would count VAT as margin.
+- **⚠ FOOD COST IS THE HARD PART. No single source is usable on the client's data:**
+  - **Recipe BOMs are broken.** Quantities are in grams against kilogram UOMs: `Recipe-M0061-001` asks for 150 kg + 180 kg per plate, which prices a fried rice at ₵22,396. **Do not use BOMs for this report** until the recipes are fixed.
+  - **Stock-ledger COGS is patchy.** Menu items are produced at zero valuation (`allow_zero_valuation_rate`), so many SLE rows carry ₵0. In Nov 2026 only 7 items had valued COGS inside the month.
+  - **`Item.valuation_rate` covers most items but is often implausible:** Chicken Jollof ₵2.90 (1% food cost), Coffee ₵286.
+- **Resolution order, with the source shown on every row:**
+  1. **`Item.custom_plate_cost`**, set by a manager. This is a NEW field.
+  2. Valued SLE COGS of the branch's consolidated Sales Invoices in the window.
+  3. The same over the 90 days before the window ends.
+  4. `Item.valuation_rate`.
+  5. Nothing.
+  - Zero-valued SLE rows are skipped; they are a data gap, not a free plate.
+  - **Items with no cost are left OUT of the classification** and listed separately. A cost of 0 would make them the most profitable dishes on the menu and skew the average CM for everyone else.
+  - A food cost below 3% or above 100% of price is flagged in the table as a likely costing error.
+- **New field `Item.custom_plate_cost`** (Currency, non-negative), added to all three sources per the dual-source rule.
+  - It is editable inline from the report by Administrator, System Manager and URY Manager (`_user_can_manage_settings`; captains can view but not edit).
+  - Saving uses `db.set_value` and leaves a comment on the Item.
+  - **Clearing stores 0, not NULL:** the Currency column is NOT NULL and raised IntegrityError. The resolver already treats 0 as unset.
+- **Scope:**
+  - Branch via `getBranch()`. Submitted invoices only, merged sources excluded, returns netted in.
+  - Admin-report gate, same as Top/Bottom Items.
+  - An optional Item Group multi-filter. **The classification is computed within the selection**, so food and drinks can be engineered separately. Mixing a ₵12 water with a ₵250 soup puts every drink in the low-CM half.
+  - The group chips are built from the unfiltered sales, so they never shrink.
+- **Files:**
+  - Backend: [ury_menu_engineering.py](ury/ury/api/ury_menu_engineering.py), with the pure functions `classify_menu_engineering` and `pick_unit_cost`, plus 2 whitelisted methods.
+  - Frontend: [MenuEngineeringView.tsx](pos/src/components/reports/MenuEngineeringView.tsx), holding the quadrant matrix, the spreadsheet table, the inline cost editor and Print/PDF. Wrappers are in `reports-api.ts`; the tab is in `Reports.tsx`.
+  - Saving a cost refetches **silently**, so the table keeps its search and filter.
+- **Verified:**
+  - **24/24 tests** (`bench --site <site> execute ury.ury.api.test_ury_menu_engineering.run_menu_engineering_tests`): sheet parity, edge cases (empty, single item, exactly-on-threshold counts as High, net-negative qty dropped, negative margin), cost precedence, and live checks on the restored client data. The live checks pin the branch that holds the data and assert it is non-empty, so they cannot pass vacuously.
+  - Nov 2026 on real data: 182 items, 31.6% food cost, 22 items left out for having no cost.
+  - `tsc -p tsconfig.app.json` 0 errors. ESLint on Reports.tsx is unchanged (the same 1 pre-existing error). `yarn build` is clean.
+  - The local checkout was missing `vite-plugin-pwa` in node_modules; `yarn install` in `pos/` fixed it, and the lockfile is unchanged.
+- **NOT seen in a browser** (the browser extension was not connected).
+- **Deploy:** `bench migrate` (new Item field) + `bench restart` (new module) + redeploy the `pos/` build.
+
 ### 2026-10-31 — The close "failed" with a 504 and the cashier was locked out, but the server was still working
 - **Symptom (user, with DevTools):** closing `POS-OPE-2026-00091` (93 paid invoices, ₵34,186.00) returned **504 Gateway Timeout** on `submit_pos_closing_entry`. The dialog reported failure and dropped back to the form, so the outlet could not start the next day's trading.
 - **⚠ THE CEILING IS CLOUDFLARE AT 100s, NOT GUNICORN AT 120s — I had this wrong on 2026-10-29.** The response body names it outright: `"cloudflare_error": true`, `"error_name": "origin_gateway_timeout"`, `"zone": "landing.erpxpand.com"`, `"retry_after": 120`. Cloudflare's origin read timeout is a fixed **100 seconds** on every plan below Enterprise, so it gives up *before* gunicorn's `-t 120` does. The 2026-10-29 entry blamed gunicorn; the real budget is 20 seconds tighter than that, which is why 93 invoices broke when 82–88 had been squeaking through.
