@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from 'react';
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -9,6 +9,10 @@ import {
   HelpCircle,
   Dog,
   X,
+  Info,
+  BookOpen,
+  ChevronDown,
+  ChevronRight,
 } from 'lucide-react';
 import { Card, CardContent } from '../ui';
 import { formatCurrency, cn, extractFrappeServerError } from '../../lib/utils';
@@ -89,6 +93,37 @@ const SOURCE_META: Record<CostSource, { label: string; title: string; chip: stri
   none: { label: 'None', title: 'No cost found', chip: 'bg-gray-100 text-gray-700' },
 };
 
+/**
+ * Plain-language explainers for the key numbers. Kept in one place so the
+ * guide panel and the (i) tips can't drift apart.
+ */
+const EXPLAIN = {
+  sold: 'Total portions sold of the items in this analysis, after returns. The spreadsheet calls this N.',
+  revenue:
+    'What the items brought in, without VAT and levies. Prices on the POS include tax, so the tax is taken out first — otherwise it would count as profit.',
+  menuCost: 'Food cost × number sold, added up for every item. What the plates cost you to make.',
+  foodCostPct:
+    'Menu cost ÷ revenue. The share of every cedi of sales that goes on ingredients. Many restaurants aim for roughly 25–35%; above 40% is shown in red.',
+  menuCm: 'Revenue − menu cost. The money left after ingredients, to pay staff, rent and profit.',
+  avgCm:
+    'Total contribution margin ÷ portions sold: what an average plate earns you. Any item earning at least this per plate counts as HIGH profit; below it is LOW.',
+  threshold:
+    'If every item sold equally, each would get 100% ÷ number of items. An item counts as POPULAR when its share of portions sold reaches at least 70% of that even share.',
+  itemCm: 'Price − food cost. What one plate of this item earns you before staff, rent and other costs.',
+  mix: "This item's share of all portions sold in the analysis.",
+  foodCost: 'What one plate costs in ingredients. The coloured tag says where the number came from — hover it.',
+  price: 'The average price customers actually paid per plate, without tax (discounts included).',
+  menuCmCol: 'Item CM × number sold — the total margin this item earned in the period.',
+  cmCat: "HIGH when this item's CM is at or above the average CM per plate.",
+  mmCat: "HIGH when this item's share of portions sold is at or above the popularity threshold.",
+  matrix:
+    'Every item is placed by two questions: is it popular (sells at least 70% of an even share) and is it profitable (earns at least the average margin per plate). Tap a box to see only those items in the table.',
+  suspect:
+    'A food cost under 3% or over 100% of the price is almost always a wrong cost (for example a glass of whisky “costing” ₵0.01). Leaving these out stops a bad number from pulling the averages and the matrix. Fix the cost and the item joins the analysis.',
+  source:
+    'Each item uses the first cost it has: a plate cost a manager set here, then the actual stock cost of this period, then the stock cost over the last 90 days, then the item valuation rate (least reliable).',
+};
+
 /** Food cost % outside this band is almost always a costing mistake. */
 const isSuspectFoodCost = (pct: number) => pct > 1 || pct < 0.03;
 
@@ -103,9 +138,18 @@ interface Props {
   selectedGroups: string[];
   onGroupsChange: (groups: string[]) => void;
   onCostSaved: () => void;
+  excludeSuspect: boolean;
+  onExcludeSuspectChange: (v: boolean) => void;
 }
 
-export function MenuEngineeringView({ report, selectedGroups, onGroupsChange, onCostSaved }: Props) {
+export function MenuEngineeringView({
+  report,
+  selectedGroups,
+  onGroupsChange,
+  onCostSaved,
+  excludeSuspect,
+  onExcludeSuspectChange,
+}: Props) {
   const [classFilter, setClassFilter] = useState<MenuClass | null>(null);
   const [query, setQuery] = useState('');
   const [sortKey, setSortKey] = useState<SortKey>('menu_cm');
@@ -142,6 +186,8 @@ export function MenuEngineeringView({ report, selectedGroups, onGroupsChange, on
 
   return (
     <div className="max-w-7xl mx-auto space-y-5">
+      <ReadingGuide />
+
       {/* Group filter: engineer food and drinks separately. */}
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs font-medium uppercase tracking-wide text-gray-500 mr-1">
@@ -181,31 +227,44 @@ export function MenuEngineeringView({ report, selectedGroups, onGroupsChange, on
       {/* Totals: the bottom rows of the spreadsheet. */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat label="Items analysed" value={num(t.item_count)} />
-        <Stat label="Number sold (N)" value={num(t.total_qty)} />
-        <Stat label="Menu revenue ex-VAT (J)" value={formatCurrency(t.total_revenue)} />
-        <Stat label="Menu cost (I)" value={formatCurrency(t.total_cost)} />
+        <Stat label="Number sold (N)" value={num(t.total_qty)} info={EXPLAIN.sold} />
+        <Stat
+          label="Menu revenue ex-VAT (J)"
+          value={formatCurrency(t.total_revenue)}
+          info={EXPLAIN.revenue}
+        />
+        <Stat label="Menu cost (I)" value={formatCurrency(t.total_cost)} info={EXPLAIN.menuCost} />
         <Stat
           label="Food cost % (K = I / J)"
           value={pct(t.food_cost_pct)}
           tone={t.food_cost_pct > 0.4 ? 'text-red-600' : 'text-gray-900'}
+          info={EXPLAIN.foodCostPct}
         />
-        <Stat label="Menu contribution margin (M)" value={formatCurrency(t.total_cm)} />
+        <Stat
+          label="Menu contribution margin (M)"
+          value={formatCurrency(t.total_cm)}
+          info={EXPLAIN.menuCm}
+        />
         <Stat
           label="Average CM per item sold (O = M / N)"
           value={formatCurrency(t.avg_cm)}
           note="An item's CM at or above this is High"
+          info={EXPLAIN.avgCm}
         />
         <Stat
           label="Popularity threshold (Q)"
           value={pct(t.mm_threshold, 2)}
           note={`70% of an even share across ${t.item_count} items`}
+          info={EXPLAIN.threshold}
         />
       </div>
 
       {/* The four quadrants. Rows: popularity. Columns: profit. */}
       <div>
         <div className="flex items-center justify-between mb-2">
-          <h3 className="text-sm font-semibold text-gray-700">Menu matrix</h3>
+          <h3 className="text-sm font-semibold text-gray-700 flex items-center gap-1.5">
+            Menu matrix <InfoTip>{EXPLAIN.matrix}</InfoTip>
+          </h3>
           {classFilter && (
             <button
               onClick={() => setClassFilter(null)}
@@ -269,7 +328,9 @@ export function MenuEngineeringView({ report, selectedGroups, onGroupsChange, on
       <Card>
         <CardContent className="p-4 space-y-2">
           <div className="flex flex-wrap items-center gap-2 text-sm">
-            <span className="font-medium text-gray-700">Food cost source:</span>
+            <span className="font-medium text-gray-700 flex items-center gap-1">
+              Food cost source: <InfoTip>{EXPLAIN.source}</InfoTip>
+            </span>
             {(Object.keys(SOURCE_META) as CostSource[])
               .filter((s) => s !== 'none' && report.cost_source_counts[s])
               .map((s) => (
@@ -289,11 +350,41 @@ export function MenuEngineeringView({ report, selectedGroups, onGroupsChange, on
             match their units.
             {canEdit && ' Click a food cost to set the correct plate cost.'}
           </p>
+          <div className="flex flex-wrap items-center gap-2 pt-1">
+            <label className="inline-flex items-center gap-2 text-sm text-gray-800 cursor-pointer select-none">
+              <button
+                type="button"
+                role="switch"
+                aria-checked={excludeSuspect}
+                onClick={() => onExcludeSuspectChange(!excludeSuspect)}
+                className={cn(
+                  'relative inline-flex h-5 w-9 shrink-0 rounded-full transition-colors',
+                  excludeSuspect ? 'bg-blue-600' : 'bg-gray-300'
+                )}
+              >
+                <span
+                  className={cn(
+                    'absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-transform',
+                    excludeSuspect ? 'translate-x-4' : 'translate-x-0.5'
+                  )}
+                />
+              </button>
+              Leave out suspect costs
+            </label>
+            <InfoTip>{EXPLAIN.suspect}</InfoTip>
+            {excludeSuspect && report.suspect.length > 0 && (
+              <span className="text-xs text-amber-700">
+                {report.suspect.length} item{report.suspect.length === 1 ? '' : 's'} set aside (
+                {formatCurrency(report.suspect_revenue)} revenue) — listed below the table.
+              </span>
+            )}
+          </div>
           {suspectCount > 0 && (
             <p className="text-xs text-amber-700 flex items-center gap-1">
               <AlertTriangle className="w-3.5 h-3.5" />
               {suspectCount} item{suspectCount === 1 ? ' has' : 's have'} a food cost below 3% or above
-              100% of the price — almost certainly a wrong cost. They are marked in the table.
+              100% of the price and {suspectCount === 1 ? 'is' : 'are'} still counted in the averages.
+              They are marked in the table.
             </p>
           )}
         </CardContent>
@@ -338,16 +429,16 @@ export function MenuEngineeringView({ report, selectedGroups, onGroupsChange, on
                 <tr>
                   <Th left>Menu item</Th>
                   <Th>Sold (B)</Th>
-                  <Th>Mix % (C)</Th>
-                  <Th>Food cost (D)</Th>
-                  <Th>Price (E)</Th>
-                  <Th>Item CM (F)</Th>
+                  <Th info={EXPLAIN.mix}>Mix % (C)</Th>
+                  <Th info={EXPLAIN.foodCost}>Food cost (D)</Th>
+                  <Th info={EXPLAIN.price}>Price (E)</Th>
+                  <Th info={EXPLAIN.itemCm}>Item CM (F)</Th>
                   <Th>Menu cost (G)</Th>
                   <Th>Revenue (H)</Th>
-                  <Th>Menu CM (L)</Th>
+                  <Th info={EXPLAIN.menuCmCol}>Menu CM (L)</Th>
                   <Th>Food cost %</Th>
-                  <Th>CM (P)</Th>
-                  <Th>MM (R)</Th>
+                  <Th info={EXPLAIN.cmCat}>CM (P)</Th>
+                  <Th info={EXPLAIN.mmCat}>MM (R)</Th>
                   <Th left>Class (S)</Th>
                 </tr>
               </thead>
@@ -384,6 +475,78 @@ export function MenuEngineeringView({ report, selectedGroups, onGroupsChange, on
           </div>
         </CardContent>
       </Card>
+
+      {report.suspect.length > 0 && (
+        <Card>
+          <CardContent className="p-4">
+            <h3 className="font-semibold text-gray-900 flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-600" />
+              Set aside — suspect food cost ({report.suspect.length} items,{' '}
+              {formatCurrency(report.suspect_revenue)} revenue)
+            </h3>
+            <p className="text-xs text-gray-500 mt-1 mb-3">
+              Their food cost is below {pct(report.suspect_band[0], 0)} or above{' '}
+              {pct(report.suspect_band[1], 0)} of the price, which almost always means the cost is wrong.
+              They are not in the totals or the matrix above.
+              {canEdit && ' Set the correct plate cost and they join the analysis.'} Turn off “Leave out
+              suspect costs” to include them anyway.
+            </p>
+            <div className="overflow-x-auto">
+              <table className="w-full text-sm">
+                <thead className="bg-gray-50 text-xs text-gray-600">
+                  <tr>
+                    <Th left>Item</Th>
+                    <Th left>Group</Th>
+                    <Th>Sold</Th>
+                    <Th>Price</Th>
+                    <Th>Food cost</Th>
+                    <Th>Food cost %</Th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100">
+                  {report.suspect.map((r) => (
+                    <tr key={r.item_code}>
+                      <td className="px-3 py-2">
+                        <div className="text-gray-900">{r.item_name}</div>
+                        <div className="text-xs text-gray-500">{r.item_code}</div>
+                      </td>
+                      <td className="px-3 py-2 text-gray-600">{r.item_group}</td>
+                      <Td>{num(r.qty)}</Td>
+                      <Td>{formatCurrency(r.selling_price)}</Td>
+                      <Td>
+                        <div className="flex items-center justify-end gap-1.5">
+                          <span
+                            title={SOURCE_META[r.cost_source].title}
+                            className={cn(
+                              'px-1.5 py-0.5 rounded text-[10px]',
+                              SOURCE_META[r.cost_source].chip
+                            )}
+                          >
+                            {SOURCE_META[r.cost_source].label}
+                          </span>
+                          {canEdit ? (
+                            <CostEditor
+                              itemCode={r.item_code}
+                              initial={r.unit_cost}
+                              onSaved={onCostSaved}
+                              canClear={r.cost_source === 'plate'}
+                            />
+                          ) : (
+                            formatCurrency(r.unit_cost)
+                          )}
+                        </div>
+                      </Td>
+                      <Td className="text-amber-700 font-medium">
+                        {r.selling_price > 0 ? pct(r.food_cost_pct, 0) : 'no price'}
+                      </Td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {report.uncosted.length > 0 && (
         <Card>
@@ -588,17 +751,22 @@ function Stat({
   label,
   value,
   note,
+  info,
   tone = 'text-gray-900',
 }: {
   label: string;
   value: string;
   note?: string;
+  info?: string;
   tone?: string;
 }) {
   return (
     <Card>
       <CardContent className="p-4">
-        <p className="text-xs font-medium text-gray-500">{label}</p>
+        <p className="text-xs font-medium text-gray-500 flex items-start gap-1">
+          <span>{label}</span>
+          {info && <InfoTip>{info}</InfoTip>}
+        </p>
         <p className={cn('text-xl font-bold mt-1', tone)}>{value}</p>
         {note && <p className="text-[11px] text-gray-500 mt-0.5">{note}</p>}
       </CardContent>
@@ -606,11 +774,192 @@ function Stat({
   );
 }
 
-function Th({ children, left = false }: { children: ReactNode; left?: boolean }) {
+function Th({
+  children,
+  left = false,
+  info,
+}: {
+  children: ReactNode;
+  left?: boolean;
+  info?: string;
+}) {
   return (
     <th className={cn('px-3 py-2 font-medium whitespace-nowrap', left ? 'text-left' : 'text-right')}>
-      {children}
+      {info ? (
+        <span className="inline-flex items-center gap-1">
+          {children}
+          <InfoTip>{info}</InfoTip>
+        </span>
+      ) : (
+        children
+      )}
     </th>
+  );
+}
+
+/**
+ * Small (i) explainer. Opens on hover (desktop) and on tap (tablets have no
+ * hover). The bubble is position:fixed so the table's horizontal scroller
+ * can't clip it; it closes on scroll, resize or a tap elsewhere.
+ * A span with role="button", not a <button>, because it sits inside the
+ * quadrant cards, which are buttons themselves.
+ */
+function InfoTip({ children }: { children: ReactNode }) {
+  const ref = useRef<HTMLSpanElement>(null);
+  const [pos, setPos] = useState<{ left: number; top?: number; bottom?: number } | null>(null);
+  const [pinned, setPinned] = useState(false);
+
+  const place = () => {
+    const el = ref.current;
+    if (!el) return;
+    const r = el.getBoundingClientRect();
+    const width = 288;
+    const left = Math.min(Math.max(8, r.left + r.width / 2 - width / 2), window.innerWidth - width - 8);
+    setPos(
+      r.bottom > window.innerHeight * 0.6
+        ? { left, bottom: window.innerHeight - r.top + 6 }
+        : { left, top: r.bottom + 6 }
+    );
+  };
+  const close = () => {
+    setPos(null);
+    setPinned(false);
+  };
+
+  useEffect(() => {
+    if (!pos) return;
+    const onDown = (e: PointerEvent) => {
+      if (!ref.current?.contains(e.target as Node)) close();
+    };
+    window.addEventListener('scroll', close, true);
+    window.addEventListener('resize', close);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('scroll', close, true);
+      window.removeEventListener('resize', close);
+      document.removeEventListener('pointerdown', onDown);
+    };
+  }, [pos]);
+
+  return (
+    <span
+      ref={ref}
+      role="button"
+      tabIndex={0}
+      aria-label="What does this mean?"
+      className="inline-flex shrink-0 cursor-help text-gray-400 hover:text-blue-600 focus:text-blue-600 outline-none normal-case font-normal"
+      onMouseEnter={() => !pinned && place()}
+      onMouseLeave={() => !pinned && setPos(null)}
+      onFocus={place}
+      onBlur={close}
+      onClick={(e) => {
+        e.stopPropagation();
+        e.preventDefault();
+        if (pinned) close();
+        else {
+          place();
+          setPinned(true);
+        }
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Escape') close();
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          e.stopPropagation();
+          if (pos) close();
+          else place();
+        }
+      }}
+    >
+      <Info className="w-3.5 h-3.5" />
+      {pos && (
+        <span
+          role="tooltip"
+          style={{ position: 'fixed', left: pos.left, top: pos.top, bottom: pos.bottom, width: 288 }}
+          className="z-50 rounded-md bg-gray-900 px-3 py-2 text-xs leading-relaxed text-white shadow-lg text-left whitespace-normal"
+        >
+          {children}
+        </span>
+      )}
+    </span>
+  );
+}
+
+const GUIDE_KEY = 'ury_menu_engineering_guide_open';
+
+/**
+ * "How to read this report". Open the first time, then remembers whether the
+ * user collapsed it, so regulars aren't made to scroll past it every time.
+ */
+function ReadingGuide() {
+  const [open, setOpen] = useState(() => localStorage.getItem(GUIDE_KEY) !== '0');
+  const toggle = () => {
+    localStorage.setItem(GUIDE_KEY, open ? '0' : '1');
+    setOpen(!open);
+  };
+  return (
+    <Card>
+      <CardContent className="p-0">
+        <button
+          onClick={toggle}
+          className="w-full flex items-center gap-2 px-4 py-3 text-left text-sm font-semibold text-gray-800"
+        >
+          <BookOpen className="w-4 h-4 text-blue-600" />
+          How to read this report
+          {open ? (
+            <ChevronDown className="w-4 h-4 ml-auto text-gray-500" />
+          ) : (
+            <ChevronRight className="w-4 h-4 ml-auto text-gray-500" />
+          )}
+        </button>
+        {open && (
+          <div className="px-4 pb-4 grid gap-4 md:grid-cols-2 text-sm text-gray-700">
+            <div className="space-y-2">
+              <p>
+                Menu engineering asks two questions about every item:{' '}
+                <b>Is it popular?</b> and <b>Does it make good money per plate?</b> The answers put each
+                item in one of four boxes, so you know what to keep, push, reprice or drop.
+              </p>
+              <p>
+                <b>Contribution margin (CM)</b> is the price minus the food cost: what one plate earns
+                before staff and rent. An item is <b>high profit</b> when its CM is at least the{' '}
+                <b>average CM per plate</b>.
+              </p>
+              <p>
+                An item is <b>popular</b> when it sells at least <b>70% of an even share</b>. With 50
+                items an even share is 2% of portions sold, so the line is 1.4%.
+              </p>
+              <p className="text-xs text-gray-500">
+                Tip: tap the <Info className="w-3 h-3 inline -mt-0.5" /> next to any number for what it
+                means.
+              </p>
+            </div>
+            <div className="space-y-2">
+              <ul className="space-y-1.5">
+                {(['Star', 'Plowhorse', 'Puzzle', 'Dog'] as MenuClass[]).map((c) => {
+                  const m = CLASS_META[c];
+                  const Icon = m.icon;
+                  return (
+                    <li key={c} className="flex gap-2">
+                      <Icon className="w-4 h-4 mt-0.5 text-gray-600 shrink-0" />
+                      <span>
+                        <b>{m.label}</b> <span className="text-gray-500">({m.axes})</span> — {m.hint}
+                      </span>
+                    </li>
+                  );
+                })}
+              </ul>
+              <p className="text-xs text-gray-500">
+                The result is only as good as the food costs. Check the coloured tag on each cost, look
+                at what is set aside below the table, and compare food with food and drinks with drinks
+                using the group buttons. A month or more of sales gives a steadier picture than a few
+                days.
+              </p>
+            </div>
+          </div>
+        )}
+      </CardContent>
+    </Card>
   );
 }
 
@@ -681,6 +1030,11 @@ export function printMenuEngineeringReport(report: MenuEngineeringResponse) {
   ${
     report.uncosted.length
       ? `<p><b>Not classified (no food cost):</b> ${report.uncosted.map((r) => esc(r.item_name)).join(', ')}</p>`
+      : ''
+  }
+  ${
+    report.suspect.length
+      ? `<p><b>Set aside (suspect food cost, under ${pct(report.suspect_band[0], 0)} or over ${pct(report.suspect_band[1], 0)} of price):</b> ${report.suspect.map((r) => esc(r.item_name)).join(', ')}</p>`
       : ''
   }
   <p class="sub">Prices and revenue exclude VAT. Food cost source per item: Plate (set by a manager),

@@ -222,6 +222,17 @@ Facts from that pack that affect URY code today:
 
 Running record of bugs fixed and non-obvious traps discovered. Add new entries at the top. Each entry should answer: what went wrong, why, where it was fixed, how it was verified.
 
+### 2026-12-10 (round 2) — Menu Engineering: "Leave out suspect costs" switch + in-report explainers
+- **Why (pre-merge audit):** the calculations were right, but 26 of 182 costed items in Nov 2026 had an implausible food cost: drinks at ₵0.01/glass, coffee at 693% of its price. They carried ₵49,082 of ₵705,541 revenue and pulled the averages: avg CM ₵67.37 with them vs ₵82.06 without, food cost 31.6% vs 28.9%. Only 3 other items changed class. The audit also confirmed that revenue reconciles to the invoices' own `base_net_total` to the pesewa.
+- **Switch:** new `get_menu_engineering(..., exclude_suspect=1)`, on by default. Pure helper `is_suspect_food_cost(unit_cost, qty, revenue)`: suspect when cost is under 3% or over 100% of the average price (band edges are kept), or when there is no positive price. Suspect items leave the classification and totals and come back as `suspect` / `suspect_revenue` / `suspect_band`. The screen lists them in a "Set aside" card with an inline cost editor; fixing the cost moves the item back into the analysis. The printout names them.
+- **⚠ The plate-cost live test now runs with `exclude_suspect=0`.** Its fixed 12.34 test cost could land outside the band for whichever item is picked, moving the item into `suspect` and failing for the wrong reason.
+- **Explainers:** a collapsible "How to read this report" panel (open the first time; the collapse is remembered in localStorage `ury_menu_engineering_guide_open`), plus (i) tips on the stat tiles, the matrix, the cost source, the switch and the key columns. All the wording lives in one `EXPLAIN` map.
+  - `InfoTip` opens on hover and on tap (tablets have no hover).
+  - Its bubble is `position: fixed` so the table's horizontal scroller can't clip it.
+  - It is a `span role="button"`, not a `<button>`, because it sits inside the quadrant cards, which are buttons.
+- **Verified:** **31/31 tests** (+6 band cases, +1 live check that the switch partitions items exactly and revenue adds back up). `tsc` 0 errors. ESLint shows the same 1 react-refresh warning. `yarn build` clean, with the new copy in the bundle. **Not seen in a browser.**
+- **Deploy:** `bench restart` + redeploy the `pos/` build. No migrate.
+
 ### 2026-12-10 — Menu Engineering report on the POS Reports page (from the client's spreadsheet)
 - **Ask (user):** rebuild the client's "Menu Engineering 2.csv" inside the POS. They wanted a Reports tab, not a Frappe report.
 - **The sheet is the classic Kasavana-Smith model, and the report reproduces it column for column:**

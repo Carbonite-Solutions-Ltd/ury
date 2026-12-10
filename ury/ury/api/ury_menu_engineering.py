@@ -52,6 +52,26 @@ MM_THRESHOLD_FACTOR = 0.7
 COST_LOOKBACK_DAYS = 90
 _EPS = 1e-9
 
+# A food cost outside this band (as a share of the selling price) is almost
+# always a costing error on this data -- a glass of whisky "costing" 0.01, or
+# a coffee costing 7x its price -- not a real margin. Such items are left out
+# of the classification by default (exclude_suspect=1) so they can't drag the
+# average CM and the food cost % around.
+SUSPECT_LOW_FOOD_COST = 0.03
+SUSPECT_HIGH_FOOD_COST = 1.0
+
+
+def is_suspect_food_cost(unit_cost, qty, revenue):
+	"""True when an item's food cost is implausible against its price.
+	An item with no positive selling price can't be judged, so it counts as
+	suspect too (its food cost % is undefined)."""
+	qty = flt(qty)
+	price = flt(revenue) / qty if qty else 0.0
+	if price <= 0:
+		return True
+	pct = flt(unit_cost) / price
+	return pct < SUSPECT_LOW_FOOD_COST - _EPS or pct > SUSPECT_HIGH_FOOD_COST + _EPS
+
 
 def classify_menu_engineering(rows):
 	"""Pure Kasavana-Smith calculation. No database access.
@@ -213,13 +233,17 @@ def _parse_groups(item_groups):
 
 
 @frappe.whitelist()
-def get_menu_engineering(from_date=None, to_date=None, item_groups=None):
+def get_menu_engineering(from_date=None, to_date=None, item_groups=None, exclude_suspect=1):
 	"""Menu Engineering over a date range for the caller's branch. Admin
 	reports only (Administrator / System Manager / URY Manager / URY Captain).
 
 	`item_groups`: optional list (or JSON list) of Item Groups to analyse.
 	The classification is computed WITHIN the selection, which is the
 	intended use -- food and drinks should be engineered separately.
+
+	`exclude_suspect` (default 1): leave items whose food cost is under 3% or
+	over 100% of their price out of the classification and list them
+	separately, so a bad cost can't distort the averages.
 	"""
 	if not _user_can_see_admin_reports():
 		frappe.throw(
@@ -260,7 +284,8 @@ def get_menu_engineering(from_date=None, to_date=None, item_groups=None):
 
 	costs = _resolve_unit_costs([r.item_code for r in sold], branch, from_date, to_date)
 
-	costed, uncosted = [], []
+	exclude_suspect = int(flt(exclude_suspect))
+	costed, uncosted, suspect = [], [], []
 	for r in sold:
 		cost, source = costs.get(r.item_code, (0.0, "none"))
 		row = {
@@ -272,10 +297,20 @@ def get_menu_engineering(from_date=None, to_date=None, item_groups=None):
 			"unit_cost": cost,
 			"cost_source": source,
 		}
-		(costed if source != "none" else uncosted).append(row)
+		if source == "none":
+			uncosted.append(row)
+		elif exclude_suspect and is_suspect_food_cost(cost, row["qty"], row["revenue"]):
+			row["selling_price"] = row["revenue"] / row["qty"] if row["qty"] else 0.0
+			row["food_cost_pct"] = (
+				cost / row["selling_price"] if row["selling_price"] > 0 else 0.0
+			)
+			suspect.append(row)
+		else:
+			costed.append(row)
 
 	result = classify_menu_engineering(costed)
 	uncosted.sort(key=lambda r: -r["revenue"])
+	suspect.sort(key=lambda r: -r["revenue"])
 
 	source_counts = {}
 	for r in result["items"]:
@@ -291,6 +326,10 @@ def get_menu_engineering(from_date=None, to_date=None, item_groups=None):
 		"totals": result["totals"],
 		"uncosted": uncosted,
 		"uncosted_revenue": sum(r["revenue"] for r in uncosted),
+		"exclude_suspect": exclude_suspect,
+		"suspect": suspect,
+		"suspect_revenue": sum(r["revenue"] for r in suspect),
+		"suspect_band": [SUSPECT_LOW_FOOD_COST, SUSPECT_HIGH_FOOD_COST],
 		"cost_source_counts": source_counts,
 		"can_edit_cost": int(_user_can_manage_settings()),
 		"plate_cost_available": int(frappe.db.has_column("Item", "custom_plate_cost")),

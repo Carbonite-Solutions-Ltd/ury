@@ -192,6 +192,8 @@ export default function Reports() {
     useState<MenuEngineeringResponse | null>(null);
   // Item Groups the Menu Engineering analysis is restricted to ([] = all).
   const [meGroups, setMeGroups] = useState<string[]>([]);
+  // Leave items with an implausible food cost out of the classification.
+  const [meExcludeSuspect, setMeExcludeSuspect] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const { terminalName } = usePOSStore();
@@ -257,6 +259,7 @@ export default function Reports() {
     shiftView,
     scheduleWeekStart,
     meGroups,
+    meExcludeSuspect,
   ]);
 
   const fetchDashboardStats = async () => {
@@ -443,6 +446,7 @@ export default function Reports() {
           from_date: fromDate,
           to_date: toDate,
           item_groups: meGroups,
+          exclude_suspect: meExcludeSuspect,
         })
       );
     } catch (err) {
@@ -1087,6 +1091,8 @@ export default function Reports() {
             report={menuEngineering}
             selectedGroups={meGroups}
             onGroupsChange={setMeGroups}
+            excludeSuspect={meExcludeSuspect}
+            onExcludeSuspectChange={setMeExcludeSuspect}
             onCostSaved={() => fetchMenuEngineering(true)}
           />
         ) : activeTab === 'merges' ? (

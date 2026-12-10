@@ -824,15 +824,34 @@ export interface MenuEngineeringResponse {
     revenue: number;
   }>;
   uncosted_revenue: number;
+  /** 1 when items with an implausible food cost were left out. */
+  exclude_suspect: number;
+  /** Items left out because their food cost is outside `suspect_band`. */
+  suspect: Array<{
+    item_code: string;
+    item_name: string;
+    item_group: string;
+    qty: number;
+    revenue: number;
+    unit_cost: number;
+    cost_source: CostSource;
+    selling_price: number;
+    food_cost_pct: number;
+  }>;
+  suspect_revenue: number;
+  /** [low, high] food cost share of price, e.g. [0.03, 1]. */
+  suspect_band: [number, number];
   cost_source_counts: Partial<Record<CostSource, number>>;
   can_edit_cost: number;
   plate_cost_available: number;
 }
 
 export async function getMenuEngineering(
-  range: ReportDateRange & { item_groups?: string[] } = {}
+  range: ReportDateRange & { item_groups?: string[]; exclude_suspect?: boolean } = {}
 ): Promise<MenuEngineeringResponse> {
-  const params: Record<string, unknown> = {};
+  const params: Record<string, unknown> = {
+    exclude_suspect: range.exclude_suspect === false ? 0 : 1,
+  };
   if (range.from_date) params.from_date = range.from_date;
   if (range.to_date) params.to_date = range.to_date;
   if (range.item_groups?.length)

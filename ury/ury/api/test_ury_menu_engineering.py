@@ -10,6 +10,7 @@ import frappe
 from ury.ury.api.ury_menu_engineering import (
 	classify_menu_engineering,
 	get_menu_engineering,
+	is_suspect_food_cost,
 	pick_unit_cost,
 )
 from ury.ury.api.test_report_scope import (
@@ -155,6 +156,30 @@ class TestCostResolution(unittest.TestCase):
 		self.assertEqual(pick_unit_cost(-1, None, None, 3), (3, "valuation"))
 
 
+class TestSuspectFoodCost(unittest.TestCase):
+	# price 100 in every case: qty 2, revenue 200
+	def test_normal_cost_is_fine(self):
+		self.assertFalse(is_suspect_food_cost(30, 2, 200))
+
+	def test_near_zero_cost_is_suspect(self):
+		self.assertTrue(is_suspect_food_cost(0.01, 2, 200))
+
+	def test_cost_above_price_is_suspect(self):
+		self.assertTrue(is_suspect_food_cost(150, 2, 200))
+
+	def test_band_edges_are_kept(self):
+		self.assertFalse(is_suspect_food_cost(3, 2, 200))    # exactly 3%
+		self.assertFalse(is_suspect_food_cost(100, 2, 200))  # exactly 100%
+
+	def test_just_outside_the_band(self):
+		self.assertTrue(is_suspect_food_cost(2.9, 2, 200))
+		self.assertTrue(is_suspect_food_cost(100.5, 2, 200))
+
+	def test_no_selling_price_is_suspect(self):
+		self.assertTrue(is_suspect_food_cost(5, 2, 0))
+		self.assertTrue(is_suspect_food_cost(5, 0, 0))
+
+
 class TestLiveReport(unittest.TestCase):
 	"""Read-only run against whatever data the site holds."""
 
@@ -191,6 +216,28 @@ class TestLiveReport(unittest.TestCase):
 		self.assertTrue(all(r["item_group"] == g for r in part["items"] + part["uncosted"]))
 		self.assertEqual(part["group_options"], full["group_options"])
 
+	def test_suspect_switch_partitions_the_items(self):
+		on = get_menu_engineering(*WINDOW)
+		off = get_menu_engineering(*WINDOW, exclude_suspect=0)
+		self.assertEqual(on["exclude_suspect"], 1)
+		self.assertEqual(off["exclude_suspect"], 0)
+		self.assertEqual(off["suspect"], [])
+		# every costed item is either classified or set aside, never both or lost
+		on_codes = {r["item_code"] for r in on["items"]}
+		sus_codes = {r["item_code"] for r in on["suspect"]}
+		self.assertFalse(on_codes & sus_codes)
+		self.assertEqual(on_codes | sus_codes, {r["item_code"] for r in off["items"]})
+		self.assertAlmostEqual(
+			on["totals"]["total_revenue"] + on["suspect_revenue"],
+			off["totals"]["total_revenue"],
+			2,
+		)
+		low, high = on["suspect_band"]
+		for r in on["items"]:
+			self.assertTrue(low - 1e-9 <= r["food_cost_pct"] <= high + 1e-9)
+		for r in on["suspect"]:
+			self.assertNotEqual(r["cost_source"], "none")
+
 	def test_cashier_is_refused(self):
 		user = frappe.db.sql(
 			"""SELECT hr.parent FROM `tabHas Role` hr WHERE hr.role='URY Cashier'
@@ -211,16 +258,18 @@ class TestLiveReport(unittest.TestCase):
 
 	def test_plate_cost_overrides_and_clears(self):
 		from ury.ury.api.ury_menu_engineering import set_item_plate_cost
-		res = get_menu_engineering(*WINDOW)
+		# switch off: the 12.34 test cost could land outside the plausible
+		# band for whichever item is picked, which is not what this tests
+		res = get_menu_engineering(*WINDOW, exclude_suspect=0)
 		item = next(r for r in res["items"] if r["cost_source"] != "plate")
 		original = frappe.db.get_value("Item", item["item_code"], "custom_plate_cost")
 		try:
 			set_item_plate_cost(item["item_code"], 12.34)
-			after = {r["item_code"]: r for r in get_menu_engineering(*WINDOW)["items"]}
+			after = {r["item_code"]: r for r in get_menu_engineering(*WINDOW, exclude_suspect=0)["items"]}
 			self.assertEqual(after[item["item_code"]]["cost_source"], "plate")
 			self.assertAlmostEqual(after[item["item_code"]]["unit_cost"], 12.34)
 			set_item_plate_cost(item["item_code"], "")
-			cleared = {r["item_code"]: r for r in get_menu_engineering(*WINDOW)["items"]}
+			cleared = {r["item_code"]: r for r in get_menu_engineering(*WINDOW, exclude_suspect=0)["items"]}
 			self.assertEqual(cleared[item["item_code"]]["cost_source"], item["cost_source"])
 			with self.assertRaises(frappe.ValidationError):
 				set_item_plate_cost(item["item_code"], -1)
@@ -232,7 +281,7 @@ class TestLiveReport(unittest.TestCase):
 def run_menu_engineering_tests():
 	suite = unittest.TestSuite()
 	loader = unittest.TestLoader()
-	for case in (TestSpreadsheetParity, TestEdgeCases, TestCostResolution, TestLiveReport):
+	for case in (TestSpreadsheetParity, TestEdgeCases, TestCostResolution, TestSuspectFoodCost, TestLiveReport):
 		suite.addTests(loader.loadTestsFromTestCase(case))
 	result = unittest.TextTestRunner(verbosity=2).run(suite)
 	return {"run": result.testsRun, "failures": len(result.failures), "errors": len(result.errors)}
