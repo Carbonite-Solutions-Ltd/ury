@@ -769,3 +769,87 @@ export async function getMealPeriodSales(
   );
   return res.message;
 }
+
+// ── Menu Engineering (2026-12-10) ─────────────────────────────────────
+// Kasavana-Smith analysis: each item classified Star / Plowhorse /
+// Puzzle / Dog by contribution margin vs menu mix. Admin reports only.
+
+export type MenuClass = 'Star' | 'Plowhorse' | 'Puzzle' | 'Dog';
+/** Where an item's food cost came from, most to least trustworthy. */
+export type CostSource = 'plate' | 'actual' | 'recent' | 'valuation' | 'none';
+
+export interface MenuEngineeringItem {
+  item_code: string;
+  item_name: string;
+  item_group: string;
+  qty: number;
+  revenue: number;
+  unit_cost: number;
+  cost_source: CostSource;
+  selling_price: number;
+  item_cm: number;
+  menu_cost: number;
+  menu_revenue: number;
+  menu_cm: number;
+  menu_mix: number;
+  food_cost_pct: number;
+  cm_category: 'High' | 'Low';
+  mm_category: 'High' | 'Low';
+  classification: MenuClass;
+}
+
+export interface MenuEngineeringResponse {
+  from_date: string;
+  to_date: string;
+  branch: string;
+  item_groups: string[];
+  group_options: string[];
+  items: MenuEngineeringItem[];
+  totals: {
+    item_count: number;
+    total_qty: number;
+    total_cost: number;
+    total_revenue: number;
+    total_cm: number;
+    avg_cm: number;
+    mm_threshold: number;
+    food_cost_pct: number;
+    classification_counts: Record<MenuClass, number>;
+  };
+  uncosted: Array<{
+    item_code: string;
+    item_name: string;
+    item_group: string;
+    qty: number;
+    revenue: number;
+  }>;
+  uncosted_revenue: number;
+  cost_source_counts: Partial<Record<CostSource, number>>;
+  can_edit_cost: number;
+  plate_cost_available: number;
+}
+
+export async function getMenuEngineering(
+  range: ReportDateRange & { item_groups?: string[] } = {}
+): Promise<MenuEngineeringResponse> {
+  const params: Record<string, unknown> = {};
+  if (range.from_date) params.from_date = range.from_date;
+  if (range.to_date) params.to_date = range.to_date;
+  if (range.item_groups?.length)
+    params.item_groups = JSON.stringify(range.item_groups);
+  const res = await call.get<{ message: MenuEngineeringResponse }>(
+    'ury.ury.api.ury_menu_engineering.get_menu_engineering',
+    params
+  );
+  return res.message;
+}
+
+export async function setItemPlateCost(
+  itemCode: string,
+  plateCost: number | null
+): Promise<void> {
+  await call.post('ury.ury.api.ury_menu_engineering.set_item_plate_cost', {
+    item_code: itemCode,
+    plate_cost: plateCost ?? '',
+  });
+}

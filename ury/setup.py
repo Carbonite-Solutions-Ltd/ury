@@ -620,6 +620,20 @@ def get_custom_fields():
 			}
 		],
 
+		"Item": [
+			{
+				# Menu Engineering report (2026-12-10). The standard plate cost a
+				# manager sets for a dish. The report prefers it over stock-ledger
+				# COGS and Item valuation rate, which on real data are patchy.
+				"fieldname": "custom_plate_cost",
+				"fieldtype": "Currency",
+				"label": "Plate Cost (Menu Engineering)",
+				"insert_after": "valuation_rate",
+				"non_negative": 1,
+				"description": "Standard food cost of ONE portion as sold. Used by the ExPOS Menu Engineering report. Leave blank to fall back to actual stock cost or valuation rate.",
+			}
+		],
+
 		"POS Profile": [
 			{
 				# Declared here (not just in custom_field.json) purely so the
