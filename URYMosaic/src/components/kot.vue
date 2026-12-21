@@ -22,6 +22,7 @@
       :departments="myDepartments"
       :current="production"
       :full-name="myFullName"
+      :destinations="myDestinations"
       @pick="openScreen"
       @close="unitPickerMode = ''"
       @logout="logout"
@@ -1272,6 +1273,8 @@ export default {
       // picker and on a screen the user may not open, so nothing is
       // fetched or subscribed behind the picker.
       myUnits: [],
+      // Where else this user may go: { pos, kitchen, desk } (2026-12-21).
+      myDestinations: {},
       myDepartments: [],
       myFullName: "",
       unitsLoaded: false,
@@ -1349,7 +1352,7 @@ export default {
               if (msg.access_denied) {
                 this.boardActive = false;
                 this.kot = [];
-                this.unitPickerMode = this.screenCount ? "denied" : "none";
+                this.unitPickerMode = this.screenCount || this.hasOtherDestinations ? "denied" : "none";
                 resolve();
                 return;
               }
@@ -2262,6 +2265,7 @@ export default {
       this.myUnits = data.units || [];
       this.myDepartments = data.departments || [];
       this.myFullName = data.full_name || "";
+      this.myDestinations = data.destinations || {};
       this.unitsLoaded = true;
       return data;
     },
@@ -2288,19 +2292,23 @@ export default {
         return true;
       }
       const count = this.screenCount;
+      // A user who may also use the POS or the desk is asked where to go
+      // instead of being dropped onto a board (2026-12-21) - they used to be
+      // stuck on the kitchen screen with no way to the POS.
+      const elsewhere = this.hasOtherDestinations;
       if (!this.production) {
-        if (count === 1) {
+        if (count === 1 && !elsewhere) {
           const only = this.myUnits.length
             ? this.myUnits[0].name
             : this.myDepartments[0];
           window.location.replace("/Mosaic/" + encodeURIComponent(only));
           return false;
         }
-        this.unitPickerMode = count ? "page" : "none";
+        this.unitPickerMode = count || elsewhere ? "page" : "none";
         return false;
       }
       if (!data.current_allowed) {
-        this.unitPickerMode = count ? "denied" : "none";
+        this.unitPickerMode = count || elsewhere ? "denied" : "none";
         return false;
       }
       return true;
@@ -2535,9 +2543,14 @@ export default {
     screenCount() {
       return this.myUnits.length + this.myDepartments.length;
     },
+    hasOtherDestinations() {
+      const d = this.myDestinations || {};
+      return Boolean(d.pos || d.desk);
+    },
     /** Offer Switch only when there is somewhere else to go. */
     canSwitchUnit() {
       if (!this.boardActive) return false;
+      if (this.hasOtherDestinations) return true;
       const names = this.myUnits
         .map((u) => u.name)
         .concat(this.myDepartments);

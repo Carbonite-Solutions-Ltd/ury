@@ -9266,10 +9266,16 @@ def get_menus_for_settings():
         as_dict=True,
     )
     by_menu = {r.parent: r for r in counts}
+    # A restaurant's active menu is what its POS loads; Settings opens on the
+    # current till's branch's active menu (2026-12-21).
+    active = set(
+        frappe.get_all("URY Restaurant", filters={"active_menu": ["is", "set"]}, pluck="active_menu")
+    )
     for m in menus:
         row = by_menu.get(m.name)
         m["item_count"] = int(row.total) if row else 0
         m["unpriced_count"] = int(row.unpriced or 0) if row else 0
+        m["is_active_menu"] = int(m.name in active)
     return menus
 
 

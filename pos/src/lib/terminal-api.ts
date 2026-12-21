@@ -40,7 +40,14 @@ export async function getTerminals(): Promise<TerminalConfig[]> {
   const res = await call.get<TerminalListResponse>(
     'ury.ury_pos.api.get_terminals'
   );
-  return res.message;
+  // The server returns each till under `name` (a raw frappe.get_all row),
+  // not `terminal`. Normalise here, once, so no caller has to remember:
+  // the Header forgot, counted zero tills, and hid Switch Till from every
+  // user (2026-12-21).
+  return (res.message || []).map((t) => ({
+    ...t,
+    terminal: t.terminal || (t as { name?: string }).name || '',
+  }));
 }
 
 /** Get saved terminal name from this device's localStorage. */

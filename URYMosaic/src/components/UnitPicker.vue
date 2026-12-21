@@ -36,9 +36,41 @@
           </button>
         </div>
 
+        <!-- Other places this user may go (2026-12-21). Only what their
+             roles allow: a kitchen-only user never sees this block. -->
+        <div v-if="destinations.pos || destinations.desk" class="mt-5">
+          <h2 class="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500">
+            Go to
+          </h2>
+          <div class="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <a
+              v-if="destinations.pos"
+              href="/pos"
+              class="block rounded-xl border-2 border-gray-200 p-4 transition hover:border-blue-500 hover:bg-blue-50"
+            >
+              <span class="inline-block rounded-full bg-blue-100 px-2 py-0.5 text-xs font-bold text-blue-800">
+                POS
+              </span>
+              <span class="mt-2 block text-lg font-bold text-gray-900">Point of Sale</span>
+              <span class="block text-sm text-gray-500">Take orders and payments</span>
+            </a>
+            <a
+              v-if="destinations.desk"
+              href="/app"
+              class="block rounded-xl border-2 border-gray-200 p-4 transition hover:border-blue-500 hover:bg-blue-50"
+            >
+              <span class="inline-block rounded-full bg-violet-100 px-2 py-0.5 text-xs font-bold text-violet-800">
+                Desk
+              </span>
+              <span class="mt-2 block text-lg font-bold text-gray-900">Desk</span>
+              <span class="block text-sm text-gray-500">Setup, reports and records</span>
+            </a>
+          </div>
+        </div>
+
         <div v-if="units.length" class="mt-5">
           <h2
-            v-if="departments.length"
+            v-if="departments.length || hasOthers"
             class="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500"
           >
             Production units
@@ -81,7 +113,7 @@
 
         <div v-if="departments.length" class="mt-5">
           <h2
-            v-if="units.length"
+            v-if="units.length || hasOthers"
             class="mb-2 text-xs font-bold uppercase tracking-wide text-gray-500"
           >
             Department screens
@@ -131,14 +163,21 @@ export default {
     departments: { type: Array, default: () => [] },
     current: { type: String, default: "" },
     fullName: { type: String, default: "" },
+    destinations: { type: Object, default: () => ({}) },
   },
   emits: ["pick", "close", "logout"],
   computed: {
+    hasOthers() {
+      return Boolean(this.destinations.pos || this.destinations.desk);
+    },
+    hasScreens() {
+      return this.units.length + this.departments.length > 0;
+    },
     title() {
       if (this.mode === "none") return "No kitchen screen assigned";
       if (this.mode === "denied") return "This screen isn't yours";
-      if (this.mode === "modal") return "Switch screen";
-      return "Choose your screen";
+      if (this.mode === "modal") return this.hasOthers ? "Switch" : "Switch screen";
+      return this.hasOthers ? "Where do you want to go?" : "Choose your screen";
     },
     subtitle() {
       if (this.mode === "none") {
@@ -146,6 +185,12 @@ export default {
       }
       if (this.mode === "denied") {
         return `You don't have access to ${this.current}. Pick one of your screens instead.`;
+      }
+      if (this.hasOthers && !this.hasScreens) {
+        return "You aren't on any kitchen screen yet, but you can open the places below.";
+      }
+      if (this.hasOthers) {
+        return "Open the POS or pick the kitchen or bar screen you are working on.";
       }
       return "Pick the kitchen or bar screen you are working on.";
     },

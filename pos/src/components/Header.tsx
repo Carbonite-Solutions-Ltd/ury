@@ -13,6 +13,7 @@ import {
   KeyRound,
   Settings as SettingsIcon,
   Building2,
+  ChefHat,
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Button, Input } from './ui';
@@ -22,6 +23,7 @@ import type { RootState } from '../store/root-store';
 import { logout } from '../lib/auth-api';
 import { showToast } from './ui/toast';
 import { getTerminals } from '../lib/terminal-api';
+import { call } from '../lib/frappe-sdk';
 import { canSwitchTerminal } from '../lib/branch-scope';
 import TerminalSwitchDialog from './TerminalSwitchDialog';
 import {
@@ -48,6 +50,9 @@ const Header = () => {
   // decides whether the control exists at all, so it can't wait until the
   // menu is opened.
   const [canSwitchTill, setCanSwitchTill] = useState(false);
+  // May this user open the kitchen screens too? Server-decided, the same rule
+  // the /Mosaic landing uses to offer the POS (2026-12-21).
+  const [canOpenKitchen, setCanOpenKitchen] = useState(false);
   const canSeeAdminActions = canAccessDeskAndTerminalSwitch(user);
   const canOpenSettings = canAccessSettings(user);
   // Waiter-only users don't manage shifts — the cashier opens/closes the day.
@@ -162,6 +167,24 @@ const Header = () => {
         // Failing to list tills just means no switcher; every other POS
         // screen still works, so this is not worth an error here.
         if (!cancelled) setCanSwitchTill(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    call
+      .get<{ message: { kitchen?: number } }>(
+        'ury.ury.api.ury_kds_access.get_my_destinations'
+      )
+      .then((res) => {
+        if (!cancelled) setCanOpenKitchen(Boolean(res?.message?.kitchen));
+      })
+      .catch(() => {
+        // No link is the safe answer; the POS itself is unaffected.
+        if (!cancelled) setCanOpenKitchen(false);
       });
     return () => {
       cancelled = true;
@@ -347,6 +370,16 @@ const Header = () => {
                     >
                       <Building2 className="w-4 h-4 mr-3" />
                       Switch Till
+                    </Button>
+                  )}
+                  {canOpenKitchen && (
+                    <Button
+                      variant="ghost"
+                      className="flex justify-start items-center w-full px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 transition-colors"
+                      onClick={() => (window.location.href = '/Mosaic')}
+                    >
+                      <ChefHat className="w-4 h-4 mr-3" />
+                      Kitchen Screens
                     </Button>
                   )}
                   {/* Desk access and biometric enrolment stay admin-ish —

@@ -70,6 +70,8 @@ export interface MenuSummary {
   price_list: string | null;
   item_count: number;
   unpriced_count: number;
+  /** 1 when a restaurant loads this menu as its active menu. */
+  is_active_menu?: number;
 }
 
 export interface MenuItemRow {

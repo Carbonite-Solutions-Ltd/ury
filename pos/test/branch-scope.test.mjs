@@ -19,6 +19,7 @@ const {
   groupTerminalsByBranch,
   accessibleBranches,
   canSwitchTerminal,
+  currentBranchOf,
   offlineMenuKeys,
   isBranchScopedKey,
 } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
@@ -71,6 +72,18 @@ test('accessibleBranches lists each branch once', () => {
 test('the switcher is offered on more than one till, including within one branch', () => {
   assert.equal(canSwitchTerminal([T('a', 'Airport'), T('b', 'Airport')]), true);
   assert.equal(canSwitchTerminal([T('a', 'Airport'), T('b', 'Sitout')]), true);
+});
+
+test('raw get_terminals rows (keyed by `name`) still count', () => {
+  // THE BUG (2026-12-21): the server returns { name, branch, ... } and the
+  // Header passed it straight in, so every user counted zero tills and
+  // nobody - Administrator included - was offered Switch Till.
+  const raw = [
+    { name: 'Airport Main Terminal', branch: 'Airport' },
+    { name: 'Sitout Cashier', branch: 'Sitout' },
+  ];
+  assert.equal(canSwitchTerminal(raw), true);
+  assert.equal(canSwitchTerminal([{ name: 'only', branch: 'Airport' }]), false);
 });
 
 test('a user with one till is not offered a switch', () => {
@@ -136,4 +149,26 @@ test('device and site settings survive a switch', () => {
 test('unrelated keys are left alone', () => {
   assert.equal(isBranchScopedKey('ury_pwa_install_dismissed'), false);
   assert.equal(isBranchScopedKey('ury_offline_waiters'), false);
+});
+
+// ── branch-first Switch Till (2026-12-21) ────────────────────────────
+
+test('the branch holding the current till is the one badged Current', () => {
+  const groups = groupTerminalsByBranch([
+    T('Airport Main', 'Airport'), T('Bar', 'Airport'), T('Sitout Cashier', 'Sitout'),
+  ]);
+  assert.equal(currentBranchOf(groups, 'Bar'), 'Airport');
+  assert.equal(currentBranchOf(groups, 'Sitout Cashier'), 'Sitout');
+});
+
+test('no current till, or one not in the list, badges no branch', () => {
+  const groups = groupTerminalsByBranch([T('Bar', 'Airport')]);
+  assert.equal(currentBranchOf(groups, null), null);
+  assert.equal(currentBranchOf(groups, 'Gone Till'), null);
+  assert.equal(currentBranchOf([], 'Bar'), null);
+});
+
+test('a till with no branch is found under Unassigned', () => {
+  const groups = groupTerminalsByBranch([T('Orphan', null)]);
+  assert.equal(currentBranchOf(groups, 'Orphan'), 'Unassigned');
 });
