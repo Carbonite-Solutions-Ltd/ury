@@ -415,6 +415,38 @@ def getModeOfPayment():
         )
     return modeOfPayments
 
+def orders_terminal_clause(terminal_filter):
+    """SQL clause for the Orders page's Terminal filter, or None.
+
+    Blank, ``None`` or ``"all"`` means every terminal of the branch (the
+    default since 2026-12-21). Any other value is one URY POS Terminal and
+    matches only orders stamped with it: an explicit pick should show that
+    till's orders and nothing else, so untagged orders (from before
+    ``custom_terminal`` existed) appear under All only.
+
+    A filter can only narrow a scope that is already branch- and
+    staff-limited, so it needs no role check of its own.
+    """
+    value = (terminal_filter or "").strip()
+    if not value or value.lower() == "all":
+        return None
+    return ("pi.custom_terminal = %s", [value])
+
+
+def _append_terminal_filter(where_parts, params, terminal_filter, is_waiter):
+    """Apply ``orders_terminal_clause`` unless the viewer is a waiter.
+
+    A waiter's orders span terminals (2026-07-15) and she gets no Terminal
+    picker, so a stray value must never hide her own orders.
+    """
+    if is_waiter:
+        return
+    clause = orders_terminal_clause(terminal_filter)
+    if clause:
+        where_parts.append(clause[0])
+        params.extend(clause[1])
+
+
 def _resolve_orders_scope(terminal, cashier, self_waiter=None):
     """Translate the requested cashier-scope into an SQL `owner` clause.
 
@@ -992,6 +1024,7 @@ def getPosInvoice(
     terminal=None,
     posting_date=None,
     cashier=None,
+    terminal_filter=None,
 ):
     """List POS Invoices for the Orders page.
 
@@ -1019,13 +1052,6 @@ def getPosInvoice(
     session_waiter = _get_self_waiter_for_user()
     is_waiter = bool(session_waiter)
 
-    # Asking for ONE waiter's orders means exactly that, wherever they
-    # were rung. A waiter routinely serves tables billed on more than one
-    # till, so keeping the terminal filter here would silently hide their
-    # orders from a cashier standing at a different terminal — the same
-    # trap fixed for waiters viewing their own list on 2026-07-15.
-    # 2026-08-06.
-    filtering_by_waiter = isinstance(cashier, str) and cashier.startswith("waiter:")
 
     if is_waiter:
         try:
@@ -1105,20 +1131,13 @@ def getPosInvoice(
         "(pi.custom_merged_into IS NULL OR pi.custom_merged_into = '')"
     )
 
-    if terminal and not is_waiter and not filtering_by_waiter:
-        # Defensive null fallback: orders that pre-date the
-        # custom_terminal field (or that somehow slipped through
-        # without a terminal stamp) still show up on every terminal of
-        # their branch. The branch filter above keeps the scope
-        # bounded — an Accra user never sees Tamale orders. Without
-        # this fallback, historical orders disappear from the Orders
-        # page entirely once per-terminal scoping is enabled. See
-        # CLAUDE.md "Fixes log" 2026-04-09. Waiters are exempt (their
-        # orders span terminals — see above).
-        where_parts.append(
-            "(pi.custom_terminal = %s OR pi.custom_terminal IS NULL OR pi.custom_terminal = '')"
-        )
-        params.append(terminal)
+    # Terminal filter (2026-12-21). `terminal` is the device's own till
+    # and is still sent, but only feeds _resolve_orders_scope (it needs
+    # the branch for "All Staff"). It no longer narrows the list: the
+    # Orders page now shows every terminal of the branch by default, and
+    # a captain picks one from the sidebar, which arrives as
+    # `terminal_filter`. See _orders_terminal_clause.
+    _append_terminal_filter(where_parts, params, terminal_filter, is_waiter)
     if posting_date:
         where_parts.append("pi.posting_date = %s")
         params.append(posting_date)
@@ -1197,6 +1216,7 @@ def searchPosInvoice(
     terminal=None,
     posting_date=None,
     cashier=None,
+    terminal_filter=None,
 ):
     """Search POS Invoices by name / customer / mobile.
 
@@ -1215,9 +1235,6 @@ def searchPosInvoice(
     # branch). Same rationale as getPosInvoice. 2026-07-15.
     session_waiter = _get_self_waiter_for_user()
     is_waiter = bool(session_waiter)
-    # Mirror getPosInvoice: an explicit waiter filter means that waiter's
-    # orders wherever they were rung, so the terminal filter is skipped.
-    filtering_by_waiter = isinstance(cashier, str) and cashier.startswith("waiter:")
 
     if is_waiter:
         try:
@@ -1293,13 +1310,8 @@ def searchPosInvoice(
             ")"
         )
 
-    if terminal and not is_waiter and not filtering_by_waiter:
-        # Same defensive null fallback as getPosInvoice — see
-        # CLAUDE.md "Fixes log" 2026-04-09. Waiters exempt (2026-07-15).
-        where_parts.append(
-            "(pi.custom_terminal = %s OR pi.custom_terminal IS NULL OR pi.custom_terminal = '')"
-        )
-        params.append(terminal)
+    # Same terminal rule as getPosInvoice (2026-12-21).
+    _append_terminal_filter(where_parts, params, terminal_filter, is_waiter)
     if posting_date:
         where_parts.append("pi.posting_date = %s")
         params.append(posting_date)
@@ -4202,7 +4214,7 @@ def print_pending_kots_for_invoice(invoice):
 
 
 @frappe.whitelist()
-def get_pending_kot_count(terminal=None, posting_date=None, cashier=None):
+def get_pending_kot_count(terminal=None, posting_date=None, cashier=None, terminal_filter=None):
     """Return the count of draft POS Invoices that still have at
     least one URY KOT with ``kot_printed = 0``.
 
@@ -4231,11 +4243,8 @@ def get_pending_kot_count(terminal=None, posting_date=None, cashier=None):
     ]
     params = [branch]
 
-    if terminal:
-        where_parts.append(
-            "(pi.custom_terminal = %s OR pi.custom_terminal IS NULL OR pi.custom_terminal = '')"
-        )
-        params.append(terminal)
+    # Same terminal rule as the Orders list, so the badge matches it.
+    _append_terminal_filter(where_parts, params, terminal_filter, False)
     if posting_date:
         where_parts.append("pi.posting_date = %s")
         params.append(posting_date)

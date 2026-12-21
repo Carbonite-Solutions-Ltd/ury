@@ -83,6 +83,25 @@ export function currentBranchOf(
   return hit ? hit.branch : null;
 }
 
+/**
+ * Tills offered by the Orders page's Terminal filter: those of the branch
+ * the device is on, alphabetical. The Orders list is scoped to that branch
+ * on the server, so another branch's till would only ever show an empty
+ * list. With no known branch, every till is offered rather than none.
+ * 2026-12-21.
+ */
+export function terminalsForOrdersFilter(
+  terminals: ReadonlyArray<TerminalOption>,
+  branch: string | null | undefined
+): string[] {
+  const names = terminals
+    .filter((t) => t.terminal && (!branch || t.branch === branch))
+    .map((t) => t.terminal);
+  return Array.from(new Set(names)).sort((a, b) =>
+    a.localeCompare(b, undefined, { sensitivity: 'base' })
+  );
+}
+
 /** Distinct branches the user can reach. */
 export function accessibleBranches(
   terminals: ReadonlyArray<TerminalOption> | null | undefined

@@ -153,6 +153,8 @@ export interface OrdersState {
   viewMode: OrdersViewMode;
   /** "mine", "all", or a specific user id. Default "mine". */
   cashierFilter: OrdersCashierFilter;
+  /** Orders page Terminal filter: "all" (default) or one terminal name. */
+  terminalFilter: string;
   /** Cashier dropdown options for the captain's filter. */
   cashierUsers: CashierUser[];
   cashierUsersLoading: boolean;
@@ -188,6 +190,8 @@ export interface OrdersActions {
   setViewMode: (mode: OrdersViewMode, userName?: string | null) => void;
   hydrateViewMode: (userName: string | null) => void;
   setCashierFilter: (filter: OrdersCashierFilter) => Promise<void>;
+  /** "all" (default) or one URY POS Terminal name. 2026-12-21. */
+  setTerminalFilter: (terminal: string) => Promise<void>;
   fetchCashierUsers: () => Promise<void>;
   enterMergeMode: () => void;
   exitMergeMode: () => void;
@@ -225,6 +229,7 @@ export const createOrdersSlice: StateCreator<
   selectedDate: todayIso(),
   viewMode: 'card',
   cashierFilter: 'mine',
+  terminalFilter: 'all',
   cashierUsers: [],
   cashierUsersLoading: false,
   mergeMode: false,
@@ -241,6 +246,7 @@ export const createOrdersSlice: StateCreator<
         selectedStatus,
         selectedDate,
         cashierFilter,
+        terminalFilter,
       } = get();
 
       // Get POS profile to access paid_limit
@@ -248,8 +254,10 @@ export const createOrdersSlice: StateCreator<
       const profile = posProfile ? JSON.parse(posProfile) : null;
       const paidLimit = profile?.paid_limit;
 
-      // Always scope to the device's registered terminal — same source
-      // of truth as App.tsx and config-slice.
+      // The device's own terminal: the server needs it for the staff
+      // scope's branch, but it no longer narrows the list. Which till's
+      // orders to show is `terminalFilter` ("all" by default), picked by
+      // a captain from the sidebar. 2026-12-21.
       const terminal = getSavedTerminal();
 
       // Incoming Transfers is a dedicated view that joins the URY Invoice
@@ -275,6 +283,7 @@ export const createOrdersSlice: StateCreator<
           terminal,
           posting_date: selectedDate,
           cashier: cashierFilter,
+          terminal_filter: terminalFilter,
         });
         set({
           orders: res.data || [],
@@ -298,6 +307,7 @@ export const createOrdersSlice: StateCreator<
         terminal,
         posting_date: selectedDate,
         cashier: cashierFilter,
+        terminal_filter: terminalFilter,
       });
       set({
         orders: invoices,
@@ -362,6 +372,12 @@ export const createOrdersSlice: StateCreator<
     await get().fetchOrders(1);
   },
 
+  setTerminalFilter: async (terminal) => {
+    set({ terminalFilter: terminal || 'all' });
+    get().clearSelectedOrder();
+    await get().fetchOrders(1);
+  },
+
   fetchCashierUsers: async () => {
     try {
       set({ cashierUsersLoading: true });
@@ -422,6 +438,8 @@ export const createOrdersSlice: StateCreator<
       orderSearchQuery: name,
       selectedStatus: 'Draft',
       selectedDate: todayIso(),
+      // A terminal picked earlier must not hide the order being opened.
+      terminalFilter: 'all',
     });
     try {
       const res = await fetch(

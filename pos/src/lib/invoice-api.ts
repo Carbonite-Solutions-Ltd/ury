@@ -196,12 +196,15 @@ interface GetPOSInvoicesParams {
   limit?: number;
   limit_start?: number;
   paid_limit?: number;
-  /** Optional URY POS Terminal name to scope orders to a single till. */
+  /** The device's own URY POS Terminal. The server uses it to work out
+   *  the branch for the staff scope; it does NOT narrow the list. */
   terminal?: string | null;
   /** Optional posting_date filter (YYYY-MM-DD). */
   posting_date?: string | null;
   /** Cashier scope: "mine" (default), "all", or a specific user id. */
   cashier?: string | null;
+  /** Terminal filter: "all" (default) or one URY POS Terminal name. */
+  terminal_filter?: string | null;
 }
 
 interface GetPOSInvoiceItemsResponse {
@@ -216,6 +219,7 @@ export async function getPOSInvoices({
   terminal,
   posting_date,
   cashier,
+  terminal_filter,
 }: GetPOSInvoicesParams) {
   try {
     // Use paid_limit as the limit for Recently Paid status
@@ -229,6 +233,7 @@ export async function getPOSInvoices({
     if (terminal) params.terminal = terminal;
     if (posting_date) params.posting_date = posting_date;
     if (cashier) params.cashier = cashier;
+    if (terminal_filter) params.terminal_filter = terminal_filter;
 
     const response = await call.get<GetPOSInvoicesResponse>(
       'ury.ury_pos.api.getPosInvoice',
@@ -388,13 +393,15 @@ export async function getCashierUsersForTerminal(
 export async function getPendingKotCount(
   terminal?: string | null,
   posting_date?: string | null,
-  cashier?: string | null
+  cashier?: string | null,
+  terminal_filter?: string | null
 ): Promise<number> {
   try {
     const params: Record<string, unknown> = {};
     if (terminal) params.terminal = terminal;
     if (posting_date) params.posting_date = posting_date;
     if (cashier) params.cashier = cashier;
+    if (terminal_filter) params.terminal_filter = terminal_filter;
     const response = await call.get<{ message: { count: number } }>(
       'ury.ury_pos.api.get_pending_kot_count',
       params
@@ -447,10 +454,12 @@ export async function searchPosInvoice(
     terminal?: string | null;
     posting_date?: string | null;
     cashier?: string | null;
+    terminal_filter?: string | null;
   }
 ) {
   try {
     const params: Record<string, unknown> = { query, status };
+    if (options?.terminal_filter) params.terminal_filter = options.terminal_filter;
     if (options?.terminal) params.terminal = options.terminal;
     if (options?.posting_date) params.posting_date = options.posting_date;
     if (options?.cashier) params.cashier = options.cashier;
