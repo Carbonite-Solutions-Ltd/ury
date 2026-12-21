@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { Calendar, FileText, Users, X } from 'lucide-react';
+import { Calendar, FileText, Monitor, Users, X } from 'lucide-react';
 import { cn } from '../lib/utils';
 import { Button } from './ui';
 import { getOrderStatusTypes, OrderStatusType } from '../data/order-types';
@@ -8,6 +8,8 @@ import { useRootStore } from '../store/root-store';
 import { canSeeAllTerminalOrders, isWaiterOnly } from '../lib/role-utils';
 import { getPendingKotCount } from '../lib/invoice-api';
 import { getIncomingTransferCount } from '../lib/transfer-api';
+import { getTerminals } from '../lib/terminal-api';
+import { terminalsForOrdersFilter } from '../lib/branch-scope';
 
 interface OrderStatusSidebarProps {
   disabled?: boolean;
@@ -41,7 +43,7 @@ const OrderStatusSidebar = ({
   open = false,
   onClose,
 }: OrderStatusSidebarProps) => {
-  const { posProfile, terminalName } = usePOSStore();
+  const { posProfile, terminalName, terminalBranch } = usePOSStore();
   const {
     user,
     selectedDate,
@@ -51,6 +53,8 @@ const OrderStatusSidebar = ({
     setCashierFilter,
     cashierUsers,
     fetchCashierUsers,
+    terminalFilter,
+    setTerminalFilter,
   } = useRootStore();
 
   const waiterMode = useMemo(() => isWaiterOnly(user), [user]);
@@ -93,6 +97,38 @@ const OrderStatusSidebar = ({
     [user]
   );
 
+  // Terminal filter (2026-12-21): the list defaults to every till of the
+  // branch; captains, managers and admins can narrow it to one. Cashiers
+  // don't get the picker: their list is already their own orders.
+  const showTerminalFilter = canPickOtherCashiers;
+  const [terminalOptions, setTerminalOptions] = useState<string[]>([]);
+  useEffect(() => {
+    if (!showTerminalFilter) return;
+    let cancelled = false;
+    getTerminals()
+      .then((list) => {
+        if (!cancelled) setTerminalOptions(terminalsForOrdersFilter(list, terminalBranch));
+      })
+      .catch((err) => {
+        console.error('Error loading terminals for the Orders filter:', err);
+        if (!cancelled) setTerminalOptions([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [showTerminalFilter, terminalBranch]);
+
+  // A till picked on one branch means nothing after switching to another.
+  useEffect(() => {
+    if (
+      terminalFilter !== 'all' &&
+      terminalOptions.length > 0 &&
+      !terminalOptions.includes(terminalFilter)
+    ) {
+      setTerminalFilter('all');
+    }
+  }, [terminalFilter, terminalOptions, setTerminalFilter]);
+
   const [pendingKotCount, setPendingKotCount] = useState<number>(0);
   const [incomingCount, setIncomingCount] = useState<number>(0);
 
@@ -100,10 +136,11 @@ const OrderStatusSidebar = ({
     const count = await getPendingKotCount(
       terminalName,
       selectedDate,
-      cashierFilter
+      cashierFilter,
+      terminalFilter
     );
     setPendingKotCount(count);
-  }, [terminalName, selectedDate, cashierFilter]);
+  }, [terminalName, selectedDate, cashierFilter, terminalFilter]);
 
   const transfersEnabled = (posProfile?.custom_max_invoice_transfers ?? 0) > 0;
   const refreshIncomingCount = useCallback(async () => {
@@ -284,6 +321,33 @@ const OrderStatusSidebar = ({
             {isToday ? 'Showing Today' : 'Reset to Today'}
           </Button>
         </div>
+
+        {/* ───── Terminal filter ───── */}
+        {showTerminalFilter && (
+          <div className="bg-gray-50 border border-gray-200 rounded-lg p-4">
+            <h2 className="text-xs font-medium text-gray-500 uppercase tracking-wide mb-3 px-1">
+              Terminal
+            </h2>
+
+            <div className="relative">
+              <Monitor className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+              <select
+                value={terminalFilter}
+                onChange={(e) => setTerminalFilter(e.target.value)}
+                disabled={disabled}
+                className="w-full pl-9 pr-3 py-2 text-sm bg-white border border-gray-200 rounded-md focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-blue-500 disabled:opacity-50 appearance-none cursor-pointer"
+              >
+                <option value="all">All Terminals</option>
+                {terminalOptions.map((t) => (
+                  <option key={t} value={t}>
+                    {t}
+                    {t === terminalName ? ' (this till)' : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+        )}
 
         {/* ───── Staff filter ───── */}
         {showCashierFilter && (

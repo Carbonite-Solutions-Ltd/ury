@@ -129,6 +129,7 @@ export default function Orders() {
     setViewMode,
     hydrateViewMode,
     cashierFilter,
+    terminalFilter,
     user,
     mergeMode,
     mergeSelection,
@@ -755,7 +756,14 @@ export default function Orders() {
               <p className="text-lg font-medium text-gray-700">No orders found</p>
               <p className="text-sm text-gray-500 mt-1">
                 No <span className="font-medium">{selectedStatus}</span> orders for{' '}
-                <span className="font-medium">{selectedDate}</span> on this terminal.
+                <span className="font-medium">{selectedDate}</span>
+                {terminalFilter === 'all' ? (
+                  ' on any terminal.'
+                ) : (
+                  <>
+                    {' '}on <span className="font-medium">{terminalFilter}</span>.
+                  </>
+                )}
               </p>
               {selectedDate !== todayIso() && (
                 <Button

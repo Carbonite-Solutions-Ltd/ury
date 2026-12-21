@@ -222,6 +222,20 @@ Facts from that pack that affect URY code today:
 
 Running record of bugs fixed and non-obvious traps discovered. Add new entries at the top. Each entry should answer: what went wrong, why, where it was fixed, how it was verified.
 
+### 2026-12-21 (round 5) — Orders page shows every terminal by default; captains pick one from the sidebar
+- **Ask (user):** the Orders list was silently narrowed to the till the browser is registered to. Show a Terminal filter in the left sidebar, default **All Terminals**, so a captain can pick one till and see all its orders.
+- **Change:**
+  - `getPosInvoice`, `searchPosInvoice` and `get_pending_kot_count` take a new `terminal_filter`. Blank or `"all"` means every till of the branch. A till name means **only** orders stamped with that till; untagged legacy orders show under All only. The pure `orders_terminal_clause()` + `_append_terminal_filter()` in [api.py](ury/ury_pos/api.py) build it. Waiters are never terminal-filtered (their orders span tills, 2026-07-15).
+  - **`terminal` (the device's till) is still sent but no longer narrows the list.** `_resolve_orders_scope` still needs it to find the branch for "All Staff". A stale PWA bundle that sends only `terminal` now gets the all-terminals list, which is the new default anyway. The branch filter (`getBranch()`, which follows the till) still bounds everything.
+  - The now-dead `filtering_by_waiter` skip was removed; picking a waiter and a terminal applies both.
+  - **Frontend:** `terminalFilter` (default `'all'`) + `setTerminalFilter` in [orders-slice.ts](pos/src/store/slices/orders-slice.ts), sent on list, search and the Pending KOTs badge. `openOrderByName` resets it to all so a picked till can't hide the order being opened. [OrderStatusSidebar.tsx](pos/src/components/OrderStatusSidebar.tsx) has a **Terminal** card for captains / managers / admins only (`canSeeAllTerminalOrders`), listing the current branch's tills (pure `terminalsForOrdersFilter` in [branch-scope.ts](pos/src/lib/branch-scope.ts)), the device's own marked "(this till)". A pick that isn't on the current branch falls back to All. The empty state says "on any terminal" / "on <till>".
+  - **Behaviour change for cashiers:** they get no picker, and their "My Orders" list now spans every till of the branch instead of just the device's.
+- **Verified:**
+  - **11/11** `ury.ury.api.test_orders_terminal_filter.run_orders_terminal_filter_tests`. Pure clause cases, plus live checks on a real Airport day with orders on two tills: All equals no filter; the device till no longer changes the list from any till of the branch; each till shows only its own orders and the tagged orders add back up; an unknown till shows nothing; the badge takes the filter. Fixture asserted non-vacuous.
+  - Branch-access 13/13 and report-scope 19/19 still pass. `yarn test:unit` **73/73** (3 new). `tsc` 0 errors; ESLint shows the same pre-existing `any` warnings only; build clean.
+  - Headless Chrome as Administrator on Sitout Cashier (temporary session, deleted afterwards): the Terminal card shows All Terminals / Sitout Bill Printer / Sitout Cashier (this till) / Sitout Kitchen, defaulting to All. On 29 Sep Cancelled: All lists the orders, Sitout Kitchen gives "No orders… on Sitout Kitchen", Sitout Cashier lists them again. The requests carry `terminal_filter`. 0 page errors.
+- **Deploy:** `bench restart` (three whitelisted signatures changed) + redeploy the `pos/` build + hard reload.
+
 ### 2026-12-21 (round 4) — Settings → Menu & Prices opens on the current branch's menu
 - **Ask (user):** opening Settings from the avatar menu should default the Menu & Prices picker to the branch the user is currently on.
 - **Before:** the picker always opened on `list[0]`, whichever menu sorted first ("Airport Menu"), so a manager on the Sitout till landed on Airport's prices. Editing the wrong outlet's prices is exactly the cross-branch mistake the switcher work guards against.

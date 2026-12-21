@@ -20,6 +20,7 @@ const {
   accessibleBranches,
   canSwitchTerminal,
   currentBranchOf,
+  terminalsForOrdersFilter,
   offlineMenuKeys,
   isBranchScopedKey,
 } = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
@@ -171,4 +172,22 @@ test('no current till, or one not in the list, badges no branch', () => {
 test('a till with no branch is found under Unassigned', () => {
   const groups = groupTerminalsByBranch([T('Orphan', null)]);
   assert.equal(currentBranchOf(groups, 'Orphan'), 'Unassigned');
+});
+
+test('orders terminal filter offers only the current branch, sorted', () => {
+  const all = [T('Sitout Cashier', 'Sitout'), T('bar', 'Airport'), T('Airport Main', 'Airport')];
+  assert.deepEqual(terminalsForOrdersFilter(all, 'Airport'), ['Airport Main', 'bar']);
+  assert.deepEqual(terminalsForOrdersFilter(all, 'Sitout'), ['Sitout Cashier']);
+});
+
+test('orders terminal filter with no known branch offers every till', () => {
+  const all = [T('B', 'Sitout'), T('A', 'Airport')];
+  assert.deepEqual(terminalsForOrdersFilter(all, null), ['A', 'B']);
+  assert.deepEqual(terminalsForOrdersFilter([], 'Airport'), []);
+});
+
+test('orders terminal filter drops blanks and duplicates', () => {
+  const all = [T('', 'Airport'), T('Bar', 'Airport'), T('Bar', 'Airport')];
+  assert.deepEqual(terminalsForOrdersFilter(all, 'Airport'), ['Bar']);
+  assert.deepEqual(terminalsForOrdersFilter(all, 'Nowhere'), []);
 });
