@@ -628,15 +628,9 @@ def get_cashier_users_for_terminal(terminal):
         for c in branch_cashiers
     ]
 
-    # URY Waiter has no branch link, so list every active waiter — the
-    # orders query is already branch-scoped, so a waiter with no orders on
-    # this branch simply returns nothing when selected.
-    waiters = frappe.get_all(
-        "URY Waiter",
-        filters={"disabled": 0},
-        fields=["name", "full_name"],
-        order_by="full_name asc",
-    )
+    # Only this terminal's branch's waiters (2026-12-21), same rule as the
+    # Waiters page: see filter_waiters_for_branch.
+    waiters = _waiters_for_branch(terminal_branch, fields=("name", "full_name"))
     rows += [
         {
             "user": f"waiter:{w['name']}",
@@ -1645,6 +1639,49 @@ def reassign_order_waiter(invoice, waiter):
     return {"invoice": invoice, "waiter": waiter, "changed": 1}
 
 
+def filter_waiters_for_branch(waiters, branch_users, waiters_with_orders):
+    """Keep the waiters that belong to a branch. PURE, unit-tested.
+
+    URY Waiter has no branch field. A waiter belongs to a branch when their
+    login user is on that Branch's ExPOS Users table (``branch_users``), or
+    when they have served an order on it (``waiters_with_orders``, names).
+    The second rule is a safety net so an order is never left under a waiter
+    the page doesn't show. A waiter with neither (no linked user, no orders)
+    belongs nowhere yet. 2026-12-21.
+    """
+    branch_users = set(branch_users or ())
+    with_orders = set(waiters_with_orders or ())
+    return [
+        w for w in waiters
+        if w.get("name") in with_orders or (w.get("user") and w.get("user") in branch_users)
+    ]
+
+
+def _waiters_for_branch(branch, fields=("name", "full_name", "mobile_number")):
+    """Active URY Waiters of ``branch`` (see filter_waiters_for_branch),
+    sorted by full name. Without a branch, every active waiter."""
+    waiters = frappe.get_all(
+        "URY Waiter",
+        filters={"disabled": 0},
+        fields=list(dict.fromkeys(list(fields) + ["name", "user", "full_name"])),
+        order_by="full_name asc",
+    )
+    if not branch:
+        return waiters
+    branch_users = frappe.db.sql_list(
+        """SELECT DISTINCT uu.user FROM `tabURY User` uu
+           INNER JOIN `tabBranch` b ON b.name = uu.parent
+           WHERE b.branch = %s""",
+        (branch,),
+    )
+    with_orders = frappe.db.sql_list(
+        """SELECT DISTINCT custom_waiter FROM `tabPOS Invoice`
+           WHERE branch = %s AND IFNULL(custom_waiter, '') != ''""",
+        (branch,),
+    )
+    return filter_waiters_for_branch(waiters, branch_users, with_orders)
+
+
 @frappe.whitelist()
 def get_waiters_with_pending_orders(include_empty=0):
     """For the Waiters page: every active waiter plus their DRAFT (unpaid)
@@ -1666,12 +1703,9 @@ def get_waiters_with_pending_orders(include_empty=0):
     no orders yet). Default 0 keeps the historical "only waiters with
     pending orders" behavior."""
     branch = getBranch()
-    waiters = frappe.get_all(
-        "URY Waiter",
-        filters={"disabled": 0},
-        fields=["name", "full_name", "mobile_number"],
-        order_by="full_name asc",
-    )
+    # Only this branch's waiters (2026-12-21): the page used to list every
+    # active waiter of every branch as an empty drop target.
+    waiters = _waiters_for_branch(branch)
     drafts = frappe.db.sql(
         """
         SELECT pi.name, pi.custom_waiter AS waiter, pi.customer,
