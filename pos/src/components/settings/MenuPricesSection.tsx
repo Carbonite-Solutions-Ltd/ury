@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle,
   Check,
@@ -10,6 +10,8 @@ import {
   X,
 } from 'lucide-react';
 import { Button } from '../ui/button';
+import { usePOSStore } from '../../store/pos-store';
+import { pickDefaultMenu } from '../../lib/menu-default';
 import { showToast } from '../ui/toast';
 import { extractFrappeServerError, formatCurrency } from '../../lib/utils';
 import {
@@ -56,15 +58,24 @@ const MenuPricesSection = () => {
   const [saving, setSaving] = useState(false);
   const [showAdd, setShowAdd] = useState(false);
 
+  // The branch of the till this device is on: Settings opens on its menu
+  // rather than whichever menu sorts first (2026-12-21).
+  const terminalBranch = usePOSStore((s) => s.terminalBranch);
+  // Once the manager picks a menu themselves, a late-arriving branch must
+  // not yank them back to the default.
+  const userPickedMenu = useRef(false);
+
   const loadMenus = useCallback(async () => {
     try {
       const list = await getMenusForSettings();
       setMenus(list);
-      setSelected((cur) => cur || list[0]?.name || '');
+      setSelected((cur) =>
+        userPickedMenu.current && cur ? cur : pickDefaultMenu(list, terminalBranch)
+      );
     } catch (err) {
       setError(extractFrappeServerError(err, 'Could not load menus.').message);
     }
-  }, []);
+  }, [terminalBranch]);
 
   const loadItems = useCallback(async (menu: string) => {
     if (!menu) return;
@@ -187,7 +198,10 @@ const MenuPricesSection = () => {
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <select
             value={selected}
-            onChange={(e) => setSelected(e.target.value)}
+            onChange={(e) => {
+              userPickedMenu.current = true;
+              setSelected(e.target.value);
+            }}
             className="border border-gray-300 rounded-lg px-3 py-2 text-sm min-w-[12rem]"
           >
             {menus.map((m) => (

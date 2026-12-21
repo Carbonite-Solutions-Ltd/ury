@@ -222,6 +222,75 @@ Facts from that pack that affect URY code today:
 
 Running record of bugs fixed and non-obvious traps discovered. Add new entries at the top. Each entry should answer: what went wrong, why, where it was fixed, how it was verified.
 
+### 2026-12-21 (round 4) — Settings → Menu & Prices opens on the current branch's menu
+- **Ask (user):** opening Settings from the avatar menu should default the Menu & Prices picker to the branch the user is currently on.
+- **Before:** the picker always opened on `list[0]`, whichever menu sorted first ("Airport Menu"), so a manager on the Sitout till landed on Airport's prices. Editing the wrong outlet's prices is exactly the cross-branch mistake the switcher work guards against.
+- **Fix:**
+  - `get_menus_for_settings` now flags `is_active_menu` (the menu some URY Restaurant loads as `active_menu`).
+  - The new pure helper `pickDefaultMenu(menus, branch)` in [menu-default.ts](pos/src/lib/menu-default.ts) chooses, among the current till's branch (`usePOSStore.terminalBranch`): its active menu, then an enabled menu, then any; with no menu or no known branch it falls back to the first, as before. Another branch's active menu never wins.
+  - [MenuPricesSection.tsx](pos/src/components/settings/MenuPricesSection.tsx) re-picks if the branch arrives after mount, **unless the manager has already chosen a menu** (`userPickedMenu` ref), so a late store update can't yank them off their choice.
+- **Verified:**
+  - `yarn test:unit` **70/70** (6 new in `test/menu-default.test.mjs`). `tsc` 0 errors, ESLint clean, build clean, `py_compile` clean.
+  - Headless Chrome as Administrator (temporary session, deleted afterwards) on the **Sitout Cashier** till: avatar → Settings → Menu & Prices opened on **Sitout Menu · 132 items**. The old code would open Airport Menu. 0 page errors.
+- **Deploy:** `bench restart` (changed whitelisted method) + redeploy the `pos/` build.
+
+### 2026-12-21 (round 3) — Switch Till asks for the branch first, then the till
+- **Ask (user):** Switch Till should list the branches first, and only after one is chosen show that branch's tills, with the Current badge where it belongs.
+- **Change ([TerminalSwitchDialog.tsx](pos/src/components/TerminalSwitchDialog.tsx)):**
+  - **Step 1:** one card per branch with its till count. The branch holding the device's till gets a green **Current** badge.
+  - **Step 2:** that branch's tills, with an "All branches" back link, "· Current branch" in the heading, and **Current** on the device's own till.
+  - Going back clears the picked till, so Switch can't fire for a till that is no longer on screen.
+  - **A user with only one branch skips step 1**, since a one-option screen is just an extra click.
+  - The new pure helper `currentBranchOf(groups, terminal)` in [branch-scope.ts](pos/src/lib/branch-scope.ts) decides which branch is badged.
+- **Verified:**
+  - `yarn test:unit` **64/64** (3 new `currentBranchOf` cases). `tsc` 0 errors, ESLint clean, build clean.
+  - Headless Chrome as Administrator (temporary session, deleted afterwards):
+    - Branch step shows Airport 6 tills **Current** and Sitout 3 tills.
+    - Sitout → its 3 tills with no badge; back → branches again.
+    - Airport → "· Current branch" with **Current** on Airport Main Terminal.
+  - 0 page errors. No switch performed.
+- **Deploy:** redeploy the `pos/` build.
+
+### 2026-12-21 (round 2) — Kitchen staff who can also use the POS were stuck on the kitchen screen
+- **Symptom (user):** a user with **ExPOS Production User** and a POS role logged in, landed on the kitchen screen picker, and had no way to the POS.
+- **Cause:**
+  - Login lands on `/Mosaic` because of the production role's `home_page`.
+  - The desk redirect sends any production user to `/Mosaic`.
+  - The KDS offered only kitchen screens, and a single screen auto-jumped straight onto the board.
+  - So once on the board, a dual-role user had no route to the POS at all.
+- **Fix — one server rule, `destinations_for(user, roles)`** in [ury_kds_access.py](ury/ury/api/ury_kds_access.py), returning `{pos, kitchen, desk}`:
+  - `pos` = System Manager / URY Manager / URY Captain / URY Cashier / URY Waiter.
+  - `kitchen` = the production role or KDS-elevated.
+  - `desk` = exactly the roles `cashier_desk_redirect.js` already lets in (System Manager / URY Manager / URY Captain). **Desk access was deliberately not widened**: a production user with e.g. Stock User still can't reach the desk.
+  - Administrator gets all three.
+  - Returned on `get_my_production_units` (as `destinations`) and by the new whitelisted `get_my_destinations`.
+- **KDS ([kot.vue](URYMosaic/src/components/kot.vue) + [UnitPicker.vue](URYMosaic/src/components/UnitPicker.vue)):**
+  - A user with anywhere other than the kitchen to go is never auto-jumped. `/Mosaic` shows **"Where do you want to go?"** with POS / Desk cards (only those allowed) above their screens.
+  - The board's Switch button appears and offers the same cards.
+  - "Not assigned" and "not your screen" offer POS / Desk instead of a dead end.
+  - **A kitchen-only user is unchanged:** one screen still goes straight to the board.
+- **POS ([Header.tsx](pos/src/components/Header.tsx)):** the user menu shows **Kitchen Screens** when `get_my_destinations().kitchen`.
+- **Verified:**
+  - **39/39** `run_kds_access_tests`, including 9 new destination cases. `tsc` 0 errors, ESLint clean, both builds clean.
+  - Headless Chrome through the real `/api/method/login` with throwaway users (all deleted afterwards):
+    - **kitchen-only** on one screen → straight to `/Mosaic/Bar`; `/app` → back to `/Mosaic`.
+    - **kitchen + cashier** → chooser with POS + their 2 screens; POS opens; the POS menu shows Kitchen Screens, which leads back to the chooser; the board's Switch offers POS; `/app` → `/Mosaic`, so still no desk.
+    - **+ Captain** → a Desk card appears and `/app` opens the desk.
+  - 0 page errors from our code.
+- **This dev bench had never built the KDS** (`ury/www/Mosaic.html` missing → `/Mosaic` 404). Built it here, then needed `bench clear-website-cache` before Frappe served the route.
+- **Deploy:** `bench restart` (new whitelisted method) + redeploy **both** `URYMosaic/` and `pos/` builds. No migrate.
+
+### 2026-12-21 — Switch Till never appeared for anyone (`name` vs `terminal`)
+- **Symptom (user):** Administrator, with access to both branches, clicked the "terminal · branch · profile" chip and got nothing. Switch Till was also missing from the user menu.
+- **Cause, which was not a permission problem:** `get_terminals()` returns raw `frappe.get_all` rows keyed by **`name`**. The Header passed them straight to `canSwitchTerminal()`, which counted `t.terminal`. Every row was dropped, the count was always 0, and the switcher was hidden from **every** user. The switch dialog and the setup screen each remapped `name` → `terminal` themselves, which hid the mismatch. The 2026-10-01 tests passed because they fed pre-shaped `{terminal}` rows, never the real server shape.
+- **Fix:** `getTerminals()` in [terminal-api.ts](pos/src/lib/terminal-api.ts) normalises `name` → `terminal` once at the source. `canSwitchTerminal` also accepts a raw `name` row. A new test uses the real server shape.
+- **Verified:**
+  - `yarn test:unit` 61/61, `tsc` 0 errors, `yarn build` clean.
+  - Headless Chrome over CDP with a temporary Administrator session (deleted afterwards). The client clock was pinned to the open shift's day so the outdated-entry screen didn't block the header; no data was touched.
+  - The chip is a button, and the dialog lists all 9 tills grouped Airport/Sitout.
+  - Switching to Sitout Cashier passed the server branch check and landed on the Sitout "Open POS Entry" form. 0 page errors. No shift was opened.
+- **Deploy:** redeploy the `pos/` build and hard reload (the service worker can serve the old shell).
+
 ### 2026-12-10 (round 2) — Menu Engineering: "Leave out suspect costs" switch + in-report explainers
 - **Why (pre-merge audit):** the calculations were right, but 26 of 182 costed items in Nov 2026 had an implausible food cost: drinks at ₵0.01/glass, coffee at 693% of its price. They carried ₵49,082 of ₵705,541 revenue and pulled the averages: avg CM ₵67.37 with them vs ₵82.06 without, food cost 31.6% vs 28.9%. Only 3 other items changed class. The audit also confirmed that revenue reconciles to the invoices' own `base_net_total` to the pesewa.
 - **Switch:** new `get_menu_engineering(..., exclude_suspect=1)`, on by default. Pure helper `is_suspect_food_cost(unit_cost, qty, revenue)`: suspect when cost is under 3% or over 100% of the average price (band edges are kept), or when there is no positive price. Suspect items leave the classification and totals and come back as `suspect` / `suspect_revenue` / `suspect_band`. The screen lists them in a "Set aside" card with an inline cost editor; fixing the cost moves the item back into the analysis. The printout names them.

@@ -22,6 +22,7 @@ import frappe
 from ury.ury.api.ury_kds_access import (
 	PRODUCTION_ROLE,
 	can_open_unit,
+	destinations_for,
 	get_my_production_units,
 	is_kds_elevated,
 	screen_groups,
@@ -118,6 +119,51 @@ class ScreenGroupsTests(unittest.TestCase):
 
 	def test_no_profiles(self):
 		self.assertEqual(screen_groups([]), (True, []))
+
+
+class DestinationTests(unittest.TestCase):
+	"""Where a user may go after login (2026-12-21)."""
+
+	def dest(self, roles, user="x@ury-test.local"):
+		return destinations_for(user, roles)
+
+	def test_kitchen_only(self):
+		self.assertEqual(self.dest([PRODUCTION_ROLE]), {"pos": 0, "kitchen": 1, "desk": 0})
+
+	def test_kitchen_and_cashier_gets_pos_and_kitchen_not_desk(self):
+		# THE REPORTED CASE: kitchen + POS user was stuck on the kitchen page.
+		self.assertEqual(
+			self.dest([PRODUCTION_ROLE, "URY Cashier"]), {"pos": 1, "kitchen": 1, "desk": 0}
+		)
+
+	def test_kitchen_and_waiter(self):
+		self.assertEqual(
+			self.dest([PRODUCTION_ROLE, "URY Waiter"]), {"pos": 1, "kitchen": 1, "desk": 0}
+		)
+
+	def test_cashier_only_no_kitchen_no_desk(self):
+		self.assertEqual(self.dest(["URY Cashier"]), {"pos": 1, "kitchen": 0, "desk": 0})
+
+	def test_captain_gets_everything(self):
+		self.assertEqual(self.dest(["URY Captain"]), {"pos": 1, "kitchen": 1, "desk": 1})
+
+	def test_kitchen_plus_captain(self):
+		self.assertEqual(
+			self.dest([PRODUCTION_ROLE, "URY Captain"]), {"pos": 1, "kitchen": 1, "desk": 1}
+		)
+
+	def test_administrator_gets_everything(self):
+		self.assertEqual(destinations_for("Administrator", []), {"pos": 1, "kitchen": 1, "desk": 1})
+
+	def test_unrelated_erpnext_role_does_not_open_the_desk(self):
+		# Desk stays exactly as cashier_desk_redirect.js allows it today.
+		self.assertEqual(
+			self.dest([PRODUCTION_ROLE, "Stock User"]), {"pos": 0, "kitchen": 1, "desk": 0}
+		)
+
+	def test_no_roles(self):
+		self.assertEqual(self.dest([]), {"pos": 0, "kitchen": 0, "desk": 0})
+		self.assertEqual(self.dest(None), {"pos": 0, "kitchen": 0, "desk": 0})
 
 
 class LiveAccessTests(unittest.TestCase):
@@ -258,6 +304,7 @@ def run_kds_access_tests():
 		UnitsForUserTests,
 		ElevatedTests,
 		ScreenGroupsTests,
+		DestinationTests,
 		LiveAccessTests,
 	):
 		suite.addTests(loader.loadTestsFromTestCase(case))

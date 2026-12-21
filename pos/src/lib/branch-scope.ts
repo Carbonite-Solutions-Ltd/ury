@@ -69,6 +69,20 @@ export function groupTerminalsByBranch(
     }));
 }
 
+/**
+ * The branch group that holds ``currentTerminal`` (2026-12-21). The Switch
+ * Till dialog lists branches first and badges this one "Current"; null when
+ * the current till isn't in the list (e.g. it was disabled).
+ */
+export function currentBranchOf(
+  groups: ReadonlyArray<BranchGroup>,
+  currentTerminal: string | null | undefined
+): string | null {
+  if (!currentTerminal) return null;
+  const hit = groups.find((g) => g.terminals.some((t) => t.terminal === currentTerminal));
+  return hit ? hit.branch : null;
+}
+
 /** Distinct branches the user can reach. */
 export function accessibleBranches(
   terminals: ReadonlyArray<TerminalOption> | null | undefined
@@ -89,7 +103,11 @@ export function accessibleBranches(
 export function canSwitchTerminal(
   terminals: ReadonlyArray<TerminalOption> | null | undefined
 ): boolean {
-  return (terminals ?? []).filter((t) => t?.terminal).length > 1;
+  // Accept a raw get_terminals row too: the server names the till `name`,
+  // and reading only `terminal` hid the switcher from everyone (2026-12-21).
+  return (terminals ?? []).filter(
+    (t) => t?.terminal || (t as { name?: string } | null)?.name
+  ).length > 1;
 }
 
 /**

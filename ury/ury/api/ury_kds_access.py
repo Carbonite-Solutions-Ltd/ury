@@ -44,6 +44,31 @@ def is_kds_elevated(user, roles):
 	return bool(set(roles or ()) & KDS_ELEVATED_ROLES)
 
 
+# Where a signed-in user may go (2026-12-21). One rule, used by the KDS
+# landing page and the POS user menu, so the two never disagree.
+#   pos     - the POS roles (App.tsx isProductionOnly mirrors this list).
+#   kitchen - the production role, or anyone elevated on the KDS.
+#   desk    - the roles cashier_desk_redirect.js already lets into the desk.
+#             Deliberately NOT widened: cashiers/waiters/kitchen staff stay
+#             out of the desk exactly as before.
+POS_ROLES = frozenset(
+	{"System Manager", "URY Manager", "URY Captain", "URY Cashier", "URY Waiter"}
+)
+DESK_ROLES = frozenset({"System Manager", "URY Manager", "URY Captain"})
+
+
+def destinations_for(user, roles):
+	"""``{"pos", "kitchen", "desk"}`` flags for ``user``. Pure, for tests."""
+	roles = set(roles or ())
+	if user == "Administrator":
+		return {"pos": 1, "kitchen": 1, "desk": 1}
+	return {
+		"pos": int(bool(roles & POS_ROLES)),
+		"kitchen": int(PRODUCTION_ROLE in roles or is_kds_elevated(user, roles)),
+		"desk": int(bool(roles & DESK_ROLES)),
+	}
+
+
 def can_open_unit(unit_users, user, elevated):
 	"""May ``user`` open a unit whose Screen Access table is ``unit_users``?"""
 	if elevated:
@@ -235,4 +260,12 @@ def get_my_production_units(current=None):
 		"current_is_unit": int(current_is_unit),
 		"current_allowed": int(current_allowed),
 		"full_name": frappe.utils.get_fullname(user),
+		"destinations": destinations_for(user, frappe.get_roles(user)),
 	}
+
+
+@frappe.whitelist()
+def get_my_destinations():
+	"""Where the signed-in user may go: POS, kitchen screens, desk."""
+	user = frappe.session.user
+	return destinations_for(user, frappe.get_roles(user))
