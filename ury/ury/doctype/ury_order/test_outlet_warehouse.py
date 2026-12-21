@@ -123,6 +123,32 @@ class OutletWarehouseTests(unittest.TestCase):
             "Finished Menu",
         )
 
+    def test_root_level_warehouse_is_never_redirected(self):
+        """The 2026-12-21 Sitout bug, on the real Landing layout: Finished
+        Menu WH - Sitout and Bar Floor WH - Sitout sit straight under the
+        root, next to outlet-tagged WIP warehouses. The root is not a
+        category, so the sale must stay in the item's own warehouse instead
+        of jumping to the first Sitout-tagged warehouse under the root."""
+        tree = dict(TREE)
+        tree.update({
+            "All Warehouses": {"is_group": 1, "parent_warehouse": None, "cost_center": None},
+            "WIP - Sitout - Chinese": {"is_group": 0, "parent_warehouse": "All Warehouses", "cost_center": SITOUT},
+            "WIP - Sitout": {"is_group": 0, "parent_warehouse": "All Warehouses", "cost_center": SITOUT},
+            "Finished Menu - Sitout": {"is_group": 0, "parent_warehouse": "All Warehouses", "cost_center": None},
+            "Bar Floor - Sitout": {"is_group": 0, "parent_warehouse": "All Warehouses", "cost_center": None},
+            "Finished Menu - Airport": {"is_group": 0, "parent_warehouse": "All Warehouses", "cost_center": None},
+        })
+        for wh in ("Finished Menu - Sitout", "Bar Floor - Sitout", "Finished Menu - Airport", "Finished Menu"):
+            self.assertEqual(_pick_outlet_warehouse(wh, SITOUT, tree), wh)
+        # A real category under the root still redirects by outlet.
+        self.assertEqual(_pick_outlet_warehouse("Beverage - Airport", SITOUT, tree), "Beverage - Sitout")
+
+    def test_default_pointing_at_the_root_is_not_redirected(self):
+        tree = dict(TREE)
+        tree["All Warehouses"] = {"is_group": 1, "parent_warehouse": None, "cost_center": None}
+        tree["WIP - Sitout"] = {"is_group": 0, "parent_warehouse": "All Warehouses", "cost_center": SITOUT}
+        self.assertEqual(_pick_outlet_warehouse("All Warehouses", SITOUT, tree), "All Warehouses")
+
     def test_unknown_warehouse_falls_back(self):
         """Default warehouse not in the tree (disabled, other company)."""
         self.assertEqual(

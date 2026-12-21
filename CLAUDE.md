@@ -222,6 +222,23 @@ Facts from that pack that affect URY code today:
 
 Running record of bugs fixed and non-obvious traps discovered. Add new entries at the top. Each entry should answer: what went wrong, why, where it was fixed, how it was verified.
 
+### 2026-12-21 (round 6) — Every outlet sale since 25 Aug deducted stock from the Chinese WIP warehouse
+- **Reported as:** Sitout waiters got a "no warehouse" error ordering some items, e.g. SM0122. Diagnosed on a fresh backup of the live site (14:41 that day).
+- **Two problems, one reported and one much bigger:**
+  1. **32 Sitout menu items had no Default Warehouse** (SM0022, SM0102–SM0132: new dishes, never sold). In item-warehouse mode a sale has nowhere to post, so the order fails. 5 more Sitout items pointed at **Airport** warehouses (SM0134/0135/0136/0139 → Finished Menu WH - Airport, SO021 → Bar Floor WH - Airport).
+  2. **⚠ `_pick_outlet_warehouse` treated the company root as a stock category.** Landing's sale warehouses (`Finished Menu WH - <outlet>`, `Bar Floor WH - <outlet>`) sit straight under `All Warehouses - LR`, untagged. Their "category group" was therefore the root, and the resolver took the first warehouse under the root tagged with the till's cost centre: **`WIP - Food Preparation - Chinese - LR`** for Airport and **`WIP - Food Preparation - Sitout - Chinese - LR`** for Sitout.
+     - **Every Airport sale since 2026-08-25 posted stock there:** 16,956 Sales Invoice SLEs, −24,207 units. WIP Chinese stands at **−22,682 units / −₵223,740**. Bar Floor WH - Airport holds **26,145 units** received but never deducted.
+     - The unit tests missed it because their fixture had no outlet-tagged warehouse under the root.
+- **Code fix ([ury_order.py](ury/ury/doctype/ury_order/ury_order.py)):** if the category group is the root (no parent) or not in the tree, keep the item's own warehouse. A real category group (Beverage Stores, Food Warehouse, General Supplies) still redirects by outlet. **+2 tests** reproduce the real layout. **18/18** `run_outlet_warehouse_tests`.
+- **Data fix, a one-off module:** [fix_outlet_warehouses_2026_12_21.py](ury/ury/scripts/fix_outlet_warehouses_2026_12_21.py). Dry run by default, `--kwargs "{'apply': 1}"` to write, idempotent.
+  - **(0)** Tags the four Finished Menu / Bar Floor warehouses with their outlet's cost centre. **gh_erp's ingredient resolver** reads the outlet from the tag on the warehouse the sale posted to. That used to be the tagged WIP; without the tags, Sitout production could consume Airport ingredients.
+  - **(1)** Sets the 37 Sitout item defaults, with a Comment on each Item.
+  - **(2)** Moves every **unconsolidated** Sitout/Airport POS Invoice line off WIP, drafts and paid-but-not-closed alike. A POS Invoice posts no stock until the shift closes, so this is clean if run **before** close. On the backup that was 42 Sitout + 288 Airport lines.
+  - It loads no full Item doc, because the live site has a `Company Restriction` doctype this bench doesn't have.
+- **NOT fixed: the posted history since 25 Aug.** That needs an accounting decision: a Stock Entry / Stock Reconciliation moving the balance between WIP Chinese and Finished Menu / Bar Floor, or reposting.
+- **Verified on landing.local with the live backup:** dry run, then apply, then a re-run that changes nothing. SM0122 resolves to Finished Menu WH - Sitout. All open lines are off WIP except 2 cancelled ones. Airport food resolves to Finished Menu WH - Airport and beverages to Beverage Stores - Airport.
+- **Deploy order:** pull + `bench restart` FIRST (otherwise new orders keep landing on WIP). Then run the script, dry run then apply, **before the shift is closed**.
+
 ### 2026-12-21 (round 5) — Orders page shows every terminal by default; captains pick one from the sidebar
 - **Ask (user):** the Orders list was silently narrowed to the till the browser is registered to. Show a Terminal filter in the left sidebar, default **All Terminals**, so a captain can pick one till and see all its orders.
 - **Change:**

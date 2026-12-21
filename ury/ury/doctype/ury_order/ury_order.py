@@ -171,6 +171,16 @@ def _pick_outlet_warehouse(default_warehouse, cost_center, warehouses):
     if not group:
         return default_warehouse
 
+    # The company's root ("All Warehouses") is not a stock category. A
+    # warehouse that sits straight under it (Finished Menu WH - Sitout, Bar
+    # Floor WH - Sitout …) has no outlet siblings to choose between, so it is
+    # used as is. Treating the root as the category picked "the first
+    # warehouse anywhere tagged with this outlet", which on Landing sent every
+    # Sitout sale to WIP - Food Preparation - Sitout - Chinese. 2026-12-21.
+    group_meta = warehouses.get(group)
+    if not group_meta or not group_meta.get("parent_warehouse"):
+        return default_warehouse
+
     for name, info in warehouses.items():
         if (
             not info.get("is_group")
