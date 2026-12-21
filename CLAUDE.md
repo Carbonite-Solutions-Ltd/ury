@@ -222,6 +222,17 @@ Facts from that pack that affect URY code today:
 
 Running record of bugs fixed and non-obvious traps discovered. Add new entries at the top. Each entry should answer: what went wrong, why, where it was fixed, how it was verified.
 
+### 2026-12-21 (round 7) — Waiters page (and Orders "Pick a Waiter") listed every branch's waiters
+- **Symptom (user):** on a Sitout till the Waiters page showed all 18 waiters of both branches, mostly as empty cards. Their orders correctly didn't show, because orders are branch-scoped.
+- **Cause:** **URY Waiter has no branch field.** `get_waiters_with_pending_orders(include_empty=1)` lists every active waiter as a drag-and-drop target. `get_cashier_users_for_terminal` did the same for the Orders sidebar's "Pick a Waiter" group.
+- **Fix ([api.py](ury/ury_pos/api.py)):** the pure `filter_waiters_for_branch(waiters, branch_users, waiters_with_orders)` plus `_waiters_for_branch(branch)`, used by both endpoints. A waiter belongs to a branch when:
+  - their linked `user` is on that Branch's **ExPOS Users** table, or
+  - they have served an order on it. This is a safety net, so an order is never left under a hidden waiter.
+  A waiter with neither belongs nowhere until linked. On live data that's **Akua** and **Ilona**: no user, no orders.
+- **Not changed:** the order-time waiter picker (`get_waiters`) still lists every active waiter. Scoping it is a new restriction (working rule 4), so it was offered to the user rather than done.
+- **Verified on the 2026-12-21 live backup:** **11/11** `ury.ury.api.test_waiters_branch.run_waiters_branch_tests` (pure rule cases; live: each branch shows only linked-or-serving waiters, no branch shows everyone, no pending order loses its waiter, the Orders dropdown matches). Over HTTP: Sitout → Beauty (12 open), Gladys, Regina, Sandra; Airport → its 12. Terminal-filter 11/11, outlet-warehouse 18/18, branch-access 13/13 (after a local `bench migrate`; the restored DB lacked `User.show_my_space`).
+- **Deploy:** `bench restart` only (backend).
+
 ### 2026-12-21 (round 6) — Every outlet sale since 25 Aug deducted stock from the Chinese WIP warehouse
 - **Reported as:** Sitout waiters got a "no warehouse" error ordering some items, e.g. SM0122. Diagnosed on a fresh backup of the live site (14:41 that day).
 - **Two problems, one reported and one much bigger:**
