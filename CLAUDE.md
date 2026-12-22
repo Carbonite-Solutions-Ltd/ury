@@ -222,6 +222,23 @@ Facts from that pack that affect URY code today:
 
 Running record of bugs fixed and non-obvious traps discovered. Add new entries at the top. Each entry should answer: what went wrong, why, where it was fixed, how it was verified.
 
+### 2026-12-22 — KDS "Menu Course" mode now routes by a Menu Courses table on each production unit
+- **Ask (user):** in Menu Course mode, pick menu courses in a table on the production unit, the way item groups are picked in Production Unit mode, and show those items on that unit's screen.
+- **What was wrong:**
+  - Menu Course mode ignored production units. It made one ticket per order and offered fixed Food/Drinks/Other/All screens by `URY Menu Course.custom_department`, so `/Mosaic/Bar` was an error.
+  - **Most table tickets had no course at all.** `create_kot_doc` only looked at the room's own menu (`Menu for Room`). A room without one gave a blank course, which counts as Food, so drinks landed on the Food screen. 1,691 ticket lines since November on the client's data.
+- **Now:** new child doctype `URY Production Menu Course` and `URY Production Unit.menu_courses`. An order is split into one ticket per unit in BOTH modes; only what is matched differs (item group or menu course). The unit form shows only the table its POS Profile's mode uses, and keeps the rows of the other.
+- **All routing decisions live in [ury_kds_routing.py](ury/ury/api/ury_kds_routing.py).** Use `match_by(pos_profile)` / `branch_match_by(branch)`; **do not compare `custom_kds_routing_mode` directly**. They return `item_group`, `menu_course`, or None for the department screens. Used by ticket creation and cancellation, the board, served/removed/summary lists, realtime, printing, bar stock, the screen picker and Settings.
+- **Backwards compatible:** a Menu Course branch where no unit has a course yet keeps the Food/Drinks/Other/All screens. Adding the first course to any unit switches the whole branch over.
+- **An item whose course is on no unit gets NO ticket**, same as item groups. POS Settings > Kitchen / Bar Routing now lists uncovered courses.
+- **Course lookup:** the order's own menu first (room, order type, active), then the restaurant's other menus. Applies to tickets in every mode.
+- **Printing in Menu Course mode:** a unit with KOT printers prints there; one without uses the POS Profile's kitchen/bar printers. `get_latest_kot` looks past a held Drinks ticket (up to 15 minutes back) so it can't hide the kitchen's. Production Unit mode still only looks at the newest ticket; left alone.
+- **Switch modes outside service:** tickets already open keep the unit they were made for.
+- **Verified on the client's data:** 27/27 `ury.ury.api.test_ury_kds_routing.run_kds_routing_tests` (rolled back). Access 39/39, print routing 48/48, cancellation 22/22, order delete 13/13 (live class skipped: no fixture). Bar stock 26/26 with ERPNext's company-restriction check bypassed in memory (see below). `tsc` 0 errors, POS unit 73/73, build clean. Headless Chrome: the form swaps tables per mode; MainKitchen showed the food only, Bar the drink only, All both. The Settings page was not opened in a browser, and nothing was printed.
+- **Also checked on Sitout (2026-12-22, local):** courses set on ChineseAndOthersSitout and SitoutKitchen. Two real POS orders split correctly between the two units, and Settings > Kitchen Routing opened in the browser. Sitout's Drinks (25 items) and Packaging (3) courses are on no unit, so they get no ticket. Not tested: editing an order, serving from the Sitout screens, physical printing.
+- **Local bench trap:** a plain `bench migrate` on landing.local fails on 59 leftover `Kanban Board Field` rows whose six parent boards are gone (ERPNext's Opportunity Pipeline fails first). It stops before later doctypes, and ERPNext then fails with "Unknown column 'restrict_to_companies'". A full migrate that skipped the kanban_board files completed on 2026-12-22; the rows are still there.
+- **Deploy:** `bench migrate` + `bench restart` + redeploy the `pos/` build. The KDS build is unchanged.
+
 ### 2026-12-21 (round 7) — Waiters page (and Orders "Pick a Waiter") listed every branch's waiters
 - **Symptom (user):** on a Sitout till the Waiters page showed all 18 waiters of both branches, mostly as empty cards. Their orders correctly didn't show, because orders are branch-scoped.
 - **Cause:** **URY Waiter has no branch field.** `get_waiters_with_pending_orders(include_empty=1)` lists every active waiter as a drag-and-drop target. `get_cashier_users_for_terminal` did the same for the Orders sidebar's "Pick a Waiter" group.

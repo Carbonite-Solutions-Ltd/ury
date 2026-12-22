@@ -1092,7 +1092,7 @@ def get_custom_fields():
 				"options": "Menu Course\nURY Production Unit",
 				"default": "Menu Course",
 				"depends_on": "eval:doc.custom_print_mode != 'Disabled'",
-				"description": "Controls how URYMosaic groups KOTs into screens. Menu Course (default): one KOT per order, split by item course department; KDS URL is /URYMosaic/Food|Drinks|Other|All. ExPOS Production Unit: legacy multi-KOT-per-order flow split by Production Unit; KDS URL is /URYMosaic/<production-name>.",
+				"description": "Controls how the kitchen display splits orders into screens, one screen per ExPOS Production Unit (/Mosaic/<unit name>). ExPOS Production Unit: items go to the unit whose Item Groups table lists their item group. Menu Course: items go to the unit whose Menu Courses table lists their menu course. An item no unit claims gets no kitchen ticket; check POS > Settings > Kitchen / Bar Routing. In Menu Course mode, until a unit on the branch has menu courses, orders show on /Mosaic/Food, Drinks, Other and All by the course's department. Only new orders follow a change.",
 			},
 			{
 				# The FALLBACK grace window. An ExPOS Production Unit with its

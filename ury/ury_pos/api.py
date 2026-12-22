@@ -3687,6 +3687,109 @@ def _build_pu_print_jobs_for_kot(kot_doc, terminal=None):
     return jobs, ("no_print_jobs" if not jobs else None)
 
 
+def _department_print_jobs(kot_doc, pos_profile, order_type=None):
+    """``(plan, jobs)`` for a KOT's order-time print on the POS Profile's printers.
+
+    ``plan`` is empty when nothing should auto-print now: a department held
+    until the bill (Drinks by default) or already printed.
+    """
+    from ury.ury.api.ury_print import (
+        resolve_kot_print_plan,
+        filter_plan_for_auto_print,
+        _get_printed_departments,
+    )
+
+    plan = resolve_kot_print_plan(
+        kot_doc, pos_profile_name=pos_profile, order_type=order_type
+    )
+    if plan:
+        # Default: Drinks is held until the cashier prints the bill. Admin
+        # can flip `custom_auto_print_drinks_kot` on the POS Profile.
+        plan = filter_plan_for_auto_print(
+            plan, frappe.get_cached_doc("POS Profile", pos_profile)
+        )
+    if plan:
+        # Don't re-fire a department on every poll: kot_printed only flips
+        # once ALL departments are covered.
+        already_printed = _get_printed_departments(kot_doc)
+        plan = [e for e in plan if e["department"] not in already_printed]
+    if not plan:
+        return [], []
+
+    # The print format still comes from the legacy URY Printer Settings table.
+    kot_print_format = frappe.db.get_value(
+        "URY Printer Settings",
+        {"parent": pos_profile, "parenttype": "POS Profile", "custom_kot_print": 1},
+        "custom_kot_print_format",
+    )
+
+    jobs = []
+    for entry in plan:
+        if not entry.get("printer"):
+            continue
+        # A filtered copy with ONLY this department's items. URY KOT's child
+        # table is `kot_items`, NOT `items`.
+        filtered_doc = frappe.copy_doc(kot_doc)
+        filtered_doc.kot_items = entry["items"]
+        filtered_doc.flags.kot_department = entry["department"]
+        try:
+            html = frappe.get_print(
+                "URY KOT", kot_doc.name, kot_print_format, doc=filtered_doc, no_letterhead=1
+            )
+        except Exception as e:
+            frappe.log_error(
+                title="URY get_latest_kot render failed",
+                message=f"KOT {kot_doc.name} department={entry['department']} err={e}",
+            )
+            continue
+        jobs.append(
+            {"printer": entry["printer"], "department": entry["department"], "html": html}
+        )
+    return plan, jobs
+
+
+def _latest_course_unit_kot(pos_profile, kot_rows, qz_host):
+    """get_latest_kot for Menu Course mode with one ticket per unit.
+
+    A unit with KOT printers of its own prints there; one without uses the
+    POS Profile's printers. An order makes several tickets, and the newest
+    may have nothing to print yet (a held Drinks ticket), so look past it to
+    the others instead of letting it hide them. Only tickets from the last
+    few minutes, so an old unprinted one can't surface mid-service.
+    """
+    from ury.ury.api.ury_kds_routing import unit_has_kot_printers
+
+    cutoff = frappe.utils.add_to_date(frappe.utils.now_datetime(), minutes=-15)
+    for index, row in enumerate(kot_rows):
+        if index and frappe.utils.get_datetime(row.creation) < cutoff:
+            break
+        kot_doc = frappe.get_doc("URY KOT", row.name)
+        invoice = (
+            frappe.db.get_value(
+                "POS Invoice", kot_doc.invoice, ["order_type", "custom_terminal"], as_dict=True
+            )
+            or frappe._dict()
+        )
+        by_unit = unit_has_kot_printers(kot_doc.production)
+        if by_unit:
+            jobs, _reason = _build_pu_print_jobs_for_kot(
+                kot_doc, terminal=invoice.custom_terminal
+            )
+        else:
+            _plan, jobs = _department_print_jobs(kot_doc, pos_profile, invoice.order_type)
+        if jobs:
+            return {
+                "kot_name": kot_doc.name,
+                "pos_profile": pos_profile,
+                "kot_printed": row.kot_printed,
+                # 1 = stamp the whole ticket once fired, 0 = per department.
+                "production_unit_mode": int(by_unit),
+                "print_jobs": jobs,
+                "qz_host": qz_host,
+            }
+    return {"debug": "course_units_nothing_to_print", "pos_profile": pos_profile}
+
+
 @frappe.whitelist()
 def get_latest_kot():
     """Get the latest unprinted KOT for the current user's POS Profile.
@@ -3730,12 +3833,6 @@ def get_latest_kot():
 
     See CLAUDE.md "Fixes log" 2026-04-16 (print revamp Round 1).
     """
-    from ury.ury.api.ury_print import (
-        resolve_kot_print_plan,
-        filter_plan_for_auto_print,
-        _get_printed_departments,
-    )
-
     try:
         current_user = frappe.session.user
 
@@ -3803,11 +3900,21 @@ def get_latest_kot():
             },
             fields=["name", "kot_printed", "creation"],
             order_by="creation desc",
-            limit=1,
+            limit=20,
         )
 
         if not kot_rows:
             return {"debug": "no_unprinted_kots", "pos_profile": pos_profile}
+
+        from ury.ury.api.ury_kds_routing import (
+            BY_ITEM_GROUP,
+            BY_MENU_COURSE,
+            match_by,
+        )
+
+        by = match_by(pos_profile)
+        if new_qz and by == BY_MENU_COURSE:
+            return _latest_course_unit_kot(pos_profile, kot_rows, qz_host_val)
 
         kot_doc = frappe.get_doc("URY KOT", kot_rows[0].name)
 
@@ -3816,13 +3923,6 @@ def get_latest_kot():
         # that production's `printer_settings` child table instead
         # of the POS Profile's per-department fields. See CLAUDE.md
         # "Fixes log" 2026-04-16 Phase D fix.
-        kds_mode = (
-            frappe.db.get_value(
-                "POS Profile", pos_profile, "custom_kds_routing_mode"
-            )
-            or "Menu Course"
-        )
-
         # ---- URY Production Unit QZ path ----
         # In PU mode ONLY production-matched KOTs print, to their
         # production's terminal printer. A production-less KOT prints
@@ -3830,7 +3930,7 @@ def get_latest_kot():
         # process_items_for_kot) and we deliberately do NOT fall back to
         # Menu Course department routing, which would print an unwanted
         # default-format ticket. See CLAUDE.md 2026-06-11.
-        if new_qz and kds_mode == "URY Production Unit":
+        if new_qz and by == BY_ITEM_GROUP:
             if not getattr(kot_doc, "production", None):
                 return {
                     "debug": "pu_mode_no_production",
@@ -3871,94 +3971,10 @@ def get_latest_kot():
                     "POS Invoice", kot_doc.invoice, "order_type"
                 )
 
-            plan = resolve_kot_print_plan(
-                kot_doc,
-                pos_profile_name=pos_profile,
-                order_type=order_type,
+            plan, print_jobs = _department_print_jobs(
+                kot_doc, pos_profile, order_type
             )
-
-            # Filter out departments that shouldn't auto-print on
-            # order submit. Default: Drinks doesn't auto-print (it's
-            # held until the cashier prints the bill). Admin can
-            # flip `custom_auto_print_drinks_kot` on POS Profile.
             if plan:
-                pos_profile_doc = frappe.get_cached_doc(
-                    "POS Profile", pos_profile
-                )
-                plan = filter_plan_for_auto_print(plan, pos_profile_doc)
-
-            # Subtract departments already successfully printed for
-            # this KOT so we don't re-fire the same entry on every
-            # poll tick. (Without this, the frontend would print
-            # Food over and over every 3 seconds until kot_printed=1
-            # flips — but kot_printed only flips when ALL depts are
-            # covered, so a held Drinks would keep the KOT eligible
-            # forever.)
-            if plan:
-                already_printed = _get_printed_departments(kot_doc)
-                if already_printed:
-                    plan = [
-                        entry
-                        for entry in plan
-                        if entry["department"] not in already_printed
-                    ]
-
-            if plan:
-                print_jobs = []
-                # Try to pick a reasonable print format. We still read
-                # it from the legacy URY Printer Settings child table
-                # as a compat shim — a future round will add a
-                # first-class custom_kot_print_format field on POS
-                # Profile directly.
-                kot_print_format = frappe.db.get_value(
-                    "URY Printer Settings",
-                    {
-                        "parent": pos_profile,
-                        "parenttype": "POS Profile",
-                        "custom_kot_print": 1,
-                    },
-                    "custom_kot_print_format",
-                )
-
-                for entry in plan:
-                    printer = entry.get("printer")
-                    if not printer:
-                        continue
-
-                    # Render a filtered copy of the KOT with ONLY
-                    # this department's items. Same pattern as
-                    # ury_kot.multi_print_kot's new path. URY KOT's
-                    # child table is `kot_items`, NOT `items`.
-                    filtered_doc = frappe.copy_doc(kot_doc)
-                    filtered_doc.kot_items = entry["items"]
-                    filtered_doc.flags.kot_department = entry["department"]
-
-                    try:
-                        html = frappe.get_print(
-                            "URY KOT",
-                            kot_doc.name,
-                            kot_print_format,
-                            doc=filtered_doc,
-                            no_letterhead=1,
-                        )
-                    except Exception as e:
-                        frappe.log_error(
-                            title="URY get_latest_kot render failed",
-                            message=(
-                                f"KOT {kot_doc.name} department={entry['department']} "
-                                f"err={e}"
-                            ),
-                        )
-                        continue
-
-                    print_jobs.append(
-                        {
-                            "printer": printer,
-                            "department": entry["department"],
-                            "html": html,
-                        }
-                    )
-
                 if not print_jobs:
                     return {
                         "debug": "no_print_jobs_after_plan",
@@ -4085,12 +4101,14 @@ def print_pending_kots_for_invoice(invoice):
         frappe.db.get_value("POS Profile", pos_profile, "qz_host") or "localhost"
     )
 
-    kds_mode = (
-        frappe.db.get_value(
-            "POS Profile", pos_profile, "custom_kds_routing_mode"
-        )
-        or "Menu Course"
+    from ury.ury.api.ury_kds_routing import (
+        BY_ITEM_GROUP,
+        BY_MENU_COURSE,
+        match_by,
+        unit_has_kot_printers,
     )
+
+    by = match_by(pos_profile)
 
     # URY Production Unit mode: build print jobs for every un-printed,
     # production-matched KOT so the cashier can re-fire them from the
@@ -4102,7 +4120,7 @@ def print_pending_kots_for_invoice(invoice):
     # leaves the pending list instead of sitting there forever.
     # `production_unit_mode=1` tells the frontend to mark the whole KOT
     # printed after firing. See CLAUDE.md 2026-06-11.
-    if kds_mode == "URY Production Unit":
+    if by == BY_ITEM_GROUP:
         pu_kot_rows = frappe.get_all(
             "URY KOT",
             filters={
@@ -4174,6 +4192,7 @@ def print_pending_kots_for_invoice(invoice):
     )
 
     print_jobs = []
+    fired_by_unit = False
 
     for row in kot_rows:
         try:
@@ -4183,6 +4202,15 @@ def print_pending_kots_for_invoice(invoice):
                 title="URY print_pending_kots load KOT failed",
                 message=f"invoice={invoice} kot={row.name} err={e}",
             )
+            continue
+
+        # Menu Course mode: a unit with its own KOT printers prints there.
+        if by == BY_MENU_COURSE and unit_has_kot_printers(kot_doc.production):
+            jobs, _reason = _build_pu_print_jobs_for_kot(
+                kot_doc, terminal=invoice_terminal
+            )
+            print_jobs.extend(jobs)
+            fired_by_unit = fired_by_unit or bool(jobs)
             continue
 
         plan = resolve_kot_print_plan(
@@ -4244,7 +4272,14 @@ def print_pending_kots_for_invoice(invoice):
                 }
             )
 
-    return {"invoice": invoice, "print_jobs": print_jobs, "qz_host": qz_host_val}
+    return {
+        "invoice": invoice,
+        "print_jobs": print_jobs,
+        # 1 = stamp whole tickets. Safe for the department ones in the same
+        # response too: everything they still held is in this list.
+        "production_unit_mode": int(fired_by_unit),
+        "qz_host": qz_host_val,
+    }
 
 
 @frappe.whitelist()
@@ -9121,7 +9156,7 @@ def _user_can_manage_settings(user=None):
 
 @frappe.whitelist()
 def get_kot_coverage_audit(terminal=None):
-    """Report which menu item groups will NOT produce a KOT.
+    """Report which menu item groups (or menu courses) will NOT produce a KOT.
 
     Why this exists: in **URY Production Unit** KDS mode, an item whose
     `item_group` matches no production unit gets **no KOT at all** — it is
@@ -9137,9 +9172,11 @@ def get_kot_coverage_audit(terminal=None):
     that into something an admin can check in ten seconds, BEFORE service,
     instead of discovering it from a customer complaint.
 
-    In **Menu Course** mode unmatched items fall into a fallback KOT and
-    are department-split downstream, so nothing is lost. The audit says so
-    rather than raising false alarms.
+    **Menu Course** mode works the same way once the branch's production
+    units have menu courses, except items are matched on their course; the
+    rows are then courses (still under the `item_group` key, which older
+    cached POS builds read). With no unit courses set up, every item lands
+    on a department ticket, so nothing is lost.
 
     Returns a per-item-group breakdown with a `covered` flag, the
     production unit(s) each group routes to, and a `sample_items` list so
@@ -9169,21 +9206,24 @@ def get_kot_coverage_audit(terminal=None):
         else None
     ) or "Menu Course"
 
-    # --- Production units and the item groups they claim -------------
+    from ury.ury.api.ury_kds_routing import (
+        BY_ITEM_GROUP,
+        BY_MENU_COURSE,
+        item_courses,
+        match_by,
+        menus_for_order,
+        unit_keys,
+    )
+
+    by = match_by(pos_profile)
+
+    # --- Production units and the item groups / courses they claim ---
     productions = []
     group_to_productions = {}
-    for unit in frappe.get_all(
-        "URY Production Unit", filters={"branch": branch_name}, fields=["name"]
-    ):
-        groups = frappe.get_all(
-            "URY Production Item Groups",
-            filters={"parent": unit.name, "parenttype": "URY Production Unit"},
-            pluck="item_group",
-        )
-        groups = [g for g in groups if g]
-        productions.append({"production": unit.name, "item_groups": sorted(groups)})
-        for g in groups:
-            group_to_productions.setdefault(g, []).append(unit.name)
+    for unit, keys in unit_keys(branch_name, by or BY_ITEM_GROUP).items():
+        productions.append({"production": unit, "item_groups": sorted(keys)})
+        for g in keys:
+            group_to_productions.setdefault(g, []).append(unit)
 
     # --- Every item group actually reachable from this branch's menus --
     restaurant = frappe.db.get_value(
@@ -9215,8 +9255,13 @@ def get_kot_coverage_audit(terminal=None):
             fields=["name", "item_name", "item_group"],
         )
         by_group = {}
-        for r in rows:
-            by_group.setdefault(r.item_group or "(no item group)", []).append(r)
+        if by == BY_MENU_COURSE:
+            courses = item_courses(item_codes, menus_for_order(branch_name))
+            for r in rows:
+                by_group.setdefault(courses.get(r.name) or "(no menu course)", []).append(r)
+        else:
+            for r in rows:
+                by_group.setdefault(r.item_group or "(no item group)", []).append(r)
         for group_name in sorted(by_group):
             members = by_group[group_name]
             routed_to = group_to_productions.get(group_name, [])
@@ -9238,9 +9283,10 @@ def get_kot_coverage_audit(terminal=None):
         "pos_profile": pos_profile,
         "restaurant": restaurant,
         "kds_routing_mode": kds_mode,
-        # Only PU mode silently drops unmatched items. Menu Course mode
-        # bundles them into a fallback KOT, so a gap there is harmless.
-        "drops_unmatched_items": 1 if kds_mode == "URY Production Unit" else 0,
+        # What units are matched on: "item_group", "menu_course", or None for
+        # the department screens, where nothing can be dropped.
+        "match_by": by,
+        "drops_unmatched_items": 1 if by else 0,
         "menus_checked": sorted(menu_names),
         "productions": productions,
         "item_groups": groups,

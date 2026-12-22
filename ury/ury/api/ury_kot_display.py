@@ -8,6 +8,7 @@ from ury.ury.api.ury_kds_access import (
     require_unit_access,
     unit_access_denied,
 )
+from ury.ury.api.ury_kds_routing import branch_match_by
 from frappe.utils import get_datetime
 
 
@@ -487,7 +488,12 @@ def kot_list(target=None):
         every branch KOT and the frontend filters client-side via
         ``v-if="kot.production === production"``.
 
-      - **Menu Course** mode: ``target`` must be ``Food``, ``Drinks``,
+      - **Menu Course** mode, once any unit on the branch has Menu
+        Courses: exactly the same, one screen per production unit. ``All``
+        shows every unit's tickets on one board.
+
+      - **Menu Course** mode with no unit courses set up yet: ``target``
+        must be ``Food``, ``Drinks``,
         ``Other``, or ``All``. The backend filters each KOT's
         ``kot_items`` rows by their course's ``custom_department`` and
         only returns KOTs that still carry at least one matching item.
@@ -536,23 +542,27 @@ def kot_list(target=None):
         or "Menu Course"
     )
 
+    # Tickets are split per production unit in both modes, except on a Menu
+    # Course branch with no unit courses yet (department screens).
+    by_unit = bool(branch_match_by(branch))
+
     # Validate target against the active mode. Empty target is allowed
     # (legacy /Mosaic/ root) — treated like "All".
     if target:
-        if kds_mode == "Menu Course":
+        if not by_unit:
             if target not in MENU_COURSE_TARGETS:
                 return {
                     "error": (
                         f"'{target}' is not a valid Menu Course screen. "
                         f"Use one of: {', '.join(sorted(MENU_COURSE_TARGETS))}. "
-                        "(Or switch your POS Profile to 'ExPos Production Unit' "
-                        "routing mode to route by Production Unit name.)"
+                        "(To use one screen per production unit, add Menu "
+                        "Courses to your ExPOS Production Units.)"
                     ),
                     "KOT": [],
                     "Branch": branch,
                     "kds_routing_mode": kds_mode,
                 }
-        else:  # URY Production Unit mode
+        else:  # one screen per production unit
             if target != "All" and not frappe.db.exists(
                 "URY Production Unit", target
             ):
@@ -633,7 +643,7 @@ def kot_list(target=None):
             int((now_dt - frappe.utils.get_datetime(kotdoc.creation)).total_seconds()),
         )
 
-        if kds_mode == "Menu Course" and target and target != "All":
+        if not by_unit and target and target != "All":
             # Per-department item filter. Walk the KOT's kot_items and
             # keep only the rows whose course classifies into this
             # target department. Using the same helper the print
@@ -757,11 +767,6 @@ def get_removed_orders(production=None, date=None):
     require_unit_access(production)
     branch = kds_branch(production)
     date = date or frappe.utils.nowdate()
-    kds_mode = (
-        frappe.db.get_value("POS Profile", {"branch": branch}, "custom_kds_routing_mode")
-        or "Menu Course"
-    )
-
     # When the ticket actually came off: deleted/cancel requested, accepted,
     # or the waiter's answer. Falls back to creation for tickets removed
     # before these stamps existed.
@@ -779,7 +784,7 @@ def get_removed_orders(production=None, date=None):
     params = {"branch": branch, "date": date, "statuses": REMOVED_ORDER_STATUSES}
 
     if production and production != "All":
-        if kds_mode == "URY Production Unit":
+        if branch_match_by(branch):
             conditions.append("k.production = %(production)s")
             params["production"] = production
         else:
@@ -1002,20 +1007,14 @@ def served_kot_list(production=None):
     # Production/department scoping (2026-07-23): AIRTIGHT — a KOT served in
     # the kitchen must NOT show on the bar screen's reinstate list. Mirrors
     # get_served_summary. "All"/no production stays branch-wide.
-    #   - URY Production Unit mode: each KOT carries `production`, filter on it.
-    #   - Menu Course mode: `production` is NULL on the KOT and the screen is a
+    #   - One screen per unit: each KOT carries `production`, filter on it.
+    #   - Department screens: `production` is NULL on the KOT and the screen is a
     #     department, so show a KOT only when it has an item in that department
     #     (course -> custom_department, default "Food").
-    kds_mode = (
-        frappe.db.get_value(
-            "POS Profile", {"branch": branch}, "custom_kds_routing_mode"
-        )
-        or "Menu Course"
-    )
     scope_sql = ""
     scope_params = {}
     if production and production != "All":
-        if kds_mode == "URY Production Unit":
+        if branch_match_by(branch):
             scope_sql = " AND production = %(kds_production)s"
             scope_params["kds_production"] = production
         else:
@@ -1078,9 +1077,9 @@ def get_served_summary(production=None, date=None):
     Scope mirrors served_kot_list (branch + served state) but over the FULL
     day (`DATE(served_at) = date`), not the 3-hour board window. `production`
     is interpreted per the POS Profile's routing mode:
-      - URY Production Unit mode: a real production unit (or "All"). Filter
-        KOTs by `k.production`.
-      - Menu Course mode: a department (Food/Drinks/Other/All). `k.production`
+      - One screen per unit (either mode): a real production unit (or "All").
+        Filter KOTs by `k.production`.
+      - Menu Course mode with no unit courses set up: a department (Food/Drinks/Other/All). `k.production`
         is NULL there, so filter per-item by the item's course department
         (URY Menu Course.custom_department, defaulting to "Food" to match
         _classify_kot_item_department).
@@ -1114,7 +1113,7 @@ def get_served_summary(production=None, date=None):
     join_course = ""
 
     if production and production != "All":
-        if kds_mode == "URY Production Unit":
+        if branch_match_by(branch):
             conditions.append("k.production = %(production)s")
             params["production"] = production
         else:

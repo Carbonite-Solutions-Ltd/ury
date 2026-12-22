@@ -47,6 +47,7 @@ from frappe import _
 from frappe.utils import flt, now_datetime
 
 from ury.ury.api.ury_kds_access import require_unit_access
+from ury.ury.api.ury_kds_routing import BY_MENU_COURSE, match_by, unit_course_items
 
 from ury.ury.doctype.ury_order.ury_order import (
     _get_warehouse_tree,
@@ -86,19 +87,27 @@ def _assert_bar(unit):
 
 
 def _unit_item_codes(unit):
-    """Enabled stock items in this unit's item groups.
+    """Enabled stock items this unit makes.
 
-    Item groups are how a production unit is already defined (they drive KOT
-    routing), so the stock sheet is exactly the set of products this unit is
+    Item groups (or menu courses, in Menu Course mode) are how a production
+    unit is already defined (they drive KOT routing), so the stock sheet is exactly the set of products this unit is
     responsible for. Non-stock items are skipped - there is nothing to count.
     """
-    groups = [r.item_group for r in (unit.get("item_groups") or []) if r.item_group]
-    if not groups:
+    if match_by(unit.pos_profile) == BY_MENU_COURSE:
+        scope = {"name": ("in", unit_course_items(unit))}
+    else:
+        scope = {
+            "item_group": (
+                "in",
+                [r.item_group for r in (unit.get("item_groups") or []) if r.item_group],
+            )
+        }
+    if not next(iter(scope.values()))[1]:
         return []
 
     return frappe.get_all(
         "Item",
-        filters={"item_group": ("in", groups), "is_stock_item": 1, "disabled": 0},
+        filters={**scope, "is_stock_item": 1, "disabled": 0},
         fields=["name as item_code", "item_name", "item_group", "stock_uom"],
         order_by="item_group asc, item_name asc",
     )
@@ -338,8 +347,8 @@ def open_bar_session(production=None, notes=None):
     if not items:
         frappe.throw(
             _(
-                "{0} has no item groups with stock items, so there is nothing to count. "
-                "Add the bar's item groups to the production unit in the desk."
+                "{0} has no stock items, so there is nothing to count. "
+                "Add the bar's item groups or menu courses to the production unit in the desk."
             ).format(unit.name),
             title=_("Nothing To Count"),
         )

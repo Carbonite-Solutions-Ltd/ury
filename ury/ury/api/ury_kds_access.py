@@ -23,6 +23,8 @@ without a database.
 import frappe
 from frappe import _
 
+from ury.ury.api.ury_kds_routing import MODE_COURSE, MODE_UNIT, match_by
+
 PRODUCTION_ROLE = "URY Production User"
 
 KDS_ELEVATED_ROLES = frozenset({"System Manager", "URY Manager", "URY Captain"})
@@ -100,8 +102,9 @@ def units_for_user(unit_users_map, user, elevated):
 def screen_groups(routing_modes):
 	"""Which kinds of screen the picker offers, from the POS Profiles' modes.
 
-	Production units are only real screens in "URY Production Unit" mode; in
-	"Menu Course" mode the screens are the departments. A site running both
+	A profile that splits orders per unit counts as "URY Production Unit"
+	here, whichever mode does the splitting; otherwise the screens are the
+	Menu Course departments. A site running both
 	(different outlets) gets both. Returns ``(show_units, department_screens)``.
 	"""
 	modes = {m or "Menu Course" for m in routing_modes}
@@ -234,9 +237,10 @@ def get_my_production_units(current=None):
 	user = frappe.session.user
 	elevated = _session_elevated(user)
 	units, users_map = _load_units()
-	routing_modes = frappe.get_all(
-		"POS Profile", filters={"disabled": 0}, pluck="custom_kds_routing_mode"
-	)
+	routing_modes = [
+		MODE_UNIT if match_by(profile) else MODE_COURSE
+		for profile in frappe.get_all("POS Profile", filters={"disabled": 0}, pluck="name")
+	]
 	show_units, departments = screen_groups(routing_modes)
 	if not show_units:
 		units, users_map = [], {}

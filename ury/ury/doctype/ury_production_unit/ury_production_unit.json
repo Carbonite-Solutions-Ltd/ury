@@ -14,6 +14,7 @@
   "branch",
   "warehouse",
   "item_groups",
+  "menu_courses",
   "access_section",
   "users",
   "reinstate_section",
@@ -64,10 +65,18 @@
    "read_only": 1
   },
   {
+   "description": "Items in these groups go to this unit's screen. Used when the POS Profile's KDS Routing Mode is ExPOS Production Unit.",
    "fieldname": "item_groups",
    "fieldtype": "Table",
    "label": "Item Groups",
    "options": "URY Production Item Groups"
+  },
+  {
+   "description": "Items with these menu courses go to this unit's screen. Used when the POS Profile's KDS Routing Mode is Menu Course.",
+   "fieldname": "menu_courses",
+   "fieldtype": "Table",
+   "label": "Menu Courses",
+   "options": "URY Production Menu Course"
   },
   {
    "fieldname": "access_section",
@@ -129,7 +138,7 @@
  ],
  "index_web_pages_for_search": 1,
  "links": [],
- "modified": "2026-09-18 14:00:00.000000",
+ "modified": "2026-12-22 10:00:00.000000",
  "modified_by": "Administrator",
  "module": "URY",
  "name": "URY Production Unit",

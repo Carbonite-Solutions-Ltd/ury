@@ -77,11 +77,12 @@ class URYKOT(Document):
         # use in PU mode. Fall through to the legacy path below which
         # reads each URY Production Unit's `printer_settings` child
         # table. See CLAUDE.md "Fixes log" 2026-04-16 Phase D fix.
-        kds_mode = (
-            frappe.db.get_value(
-                "POS Profile", pos_profile, "custom_kds_routing_mode"
-            )
-            or "Menu Course"
+        # In Menu Course mode a unit with its own KOT printers prints there
+        # too; one without keeps using the POS Profile's printers.
+        from ury.ury.api.ury_kds_routing import (
+            BY_ITEM_GROUP,
+            match_by,
+            unit_has_kot_printers,
         )
 
         order_type = None
@@ -90,7 +91,8 @@ class URYKOT(Document):
                 "POS Invoice", self.invoice, "order_type"
             )
 
-        if kds_mode == "URY Production Unit":
+        by = match_by(pos_profile)
+        if by == BY_ITEM_GROUP or (by and unit_has_kot_printers(self.production)):
             plan = []
         else:
             plan = resolve_kot_print_plan(
@@ -270,7 +272,11 @@ class URYKOT(Document):
         production picks it up, every other station ignores it.
         Unchanged from pre-revamp behavior.
 
-        **Menu Course mode.** The POS Profile is ``"Menu Course"``.
+        **Menu Course mode, units with menu courses.** Also one KOT per
+        production, so the same publish, plus ``All`` for a "show
+        everything" screen.
+
+        **Menu Course mode, no unit courses yet (department screens).**
         One KOT per order holds items from multiple departments, so
         we fan out ONE publish per distinct department present in
         this KOT, targeting
@@ -291,12 +297,13 @@ class URYKOT(Document):
             "POS Profile", self.pos_profile, "custom_kot_alert_sound"
         )
 
-        kds_mode = (
-            frappe.db.get_value(
-                "POS Profile", self.pos_profile, "custom_kds_routing_mode"
-            )
-            or "Menu Course"
+        from ury.ury.api.ury_kds_routing import (
+            BY_ITEM_GROUP,
+            BY_MENU_COURSE,
+            match_by,
         )
+
+        by = match_by(self.pos_profile)
 
         def _publish(target):
             cache_key = "{}_{}_last_kot_time".format(currentBranch, target)
@@ -305,19 +312,26 @@ class URYKOT(Document):
             frappe.publish_realtime(
                 channel,
                 {
-                    "kot": kotjson,
+                    # The KDS only draws a card whose production matches its
+                    # own screen, so the "All" board needs it stamped.
+                    "kot": {**kotjson, "production": "All"}
+                    if target == "All"
+                    else kotjson,
                     "audio_file": audio_file,
                     "last_kot_time": time,
                 },
             )
             frappe.cache().set_value(cache_key, self.time)
 
-        if kds_mode == "URY Production Unit":
-            # Legacy path: one publish to the production's channel.
+        if by == BY_ITEM_GROUP:
             _publish(production)
             return
+        if by == BY_MENU_COURSE:
+            _publish(production)
+            _publish("All")
+            return
 
-        # Menu Course mode: fan out per distinct department in the
+        # Department screens: fan out per distinct department in the
         # KOT's items plus the "All" broadcast.
         from ury.ury.api.ury_print import (
             _classify_kot_item_department,

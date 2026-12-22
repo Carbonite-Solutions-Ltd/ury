@@ -1,6 +1,6 @@
 import { call } from './frappe-sdk';
 
-/** One item group on the branch's menus, and where its KOTs would route. */
+/** One item group (or menu course, see `match_by`) on the branch's menus, and where its KOTs would route. */
 export interface KotCoverageGroup {
   item_group: string;
   item_count: number;
@@ -23,9 +23,14 @@ export interface KotCoverageAudit {
   restaurant: string | null;
   kds_routing_mode: string;
   /**
-   * 1 in URY Production Unit mode, where an unmatched item gets NO KOT at
-   * all. 0 in Menu Course mode, where unmatched items land in a fallback
-   * KOT — a gap there is harmless.
+   * What production units are matched on. Null/absent = the department
+   * screens (Menu Course mode with no unit courses set up yet).
+   */
+  match_by?: 'item_group' | 'menu_course' | null;
+  /**
+   * 1 when orders are split per production unit, where an unmatched item
+   * gets NO KOT at all. 0 on the department screens, where every item gets
+   * a ticket.
    */
   drops_unmatched_items: 0 | 1;
   menus_checked: string[];

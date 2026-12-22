@@ -22,7 +22,7 @@ type SettingsTab = 'menu' | 'routing';
 
 const TABS: { key: SettingsTab; label: string; hint: string }[] = [
   { key: 'menu', label: 'Menu & Prices', hint: 'Price, add and remove menu items' },
-  { key: 'routing', label: 'Kitchen Routing', hint: 'Check every item group reaches a screen' },
+  { key: 'routing', label: 'Kitchen Routing', hint: 'Check every menu item reaches a screen' },
 ];
 
 /**
@@ -152,6 +152,8 @@ const KotCoverageSection = () => {
     load();
   }, [load]);
 
+  const byCourse = audit?.match_by === 'menu_course';
+  const keyLabel = byCourse ? 'menu course' : 'item group';
   const uncovered = audit?.item_groups.filter((g) => !g.covered) ?? [];
   const emptyProductions =
     audit?.productions.filter((p) => p.item_groups.length === 0) ?? [];
@@ -203,7 +205,9 @@ const KotCoverageSection = () => {
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 mb-4">
               <Stat label="Branch" value={audit.branch || '—'} />
               <Stat label="KDS Mode" value={audit.kds_routing_mode} />
-              <Stat label="Item Groups" value={String(audit.total_item_groups)} />
+              <Stat
+                label={byCourse ? 'Menu Courses' : 'Item Groups'} value={String(audit.total_item_groups)}
+              />
               <Stat label="Menu Items" value={String(audit.total_items)} />
             </div>
 
@@ -213,17 +217,18 @@ const KotCoverageSection = () => {
               <div className="p-3 rounded-lg bg-blue-50 border border-blue-200 flex gap-2.5 text-sm text-blue-900 mb-4">
                 <Info className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
-                  This profile is in <strong>Menu Course</strong> mode. Items
-                  that match no production unit still get a ticket (split by
-                  department downstream), so nothing is lost — the list below
-                  is informational.
+                  This profile is in <strong>Menu Course</strong> mode, but no
+                  production unit on this branch has menu courses yet, so
+                  orders show on the Food, Drinks and Other screens. To give
+                  each production unit its own screen, add Menu Courses to it
+                  in the desk.
                 </div>
               </div>
             ) : uncovered.length === 0 ? (
               <div className="p-3 rounded-lg bg-emerald-50 border border-emerald-200 flex gap-2.5 text-sm text-emerald-900 mb-4">
                 <CheckCircle2 className="w-4 h-4 shrink-0 mt-0.5" />
                 <div>
-                  Every item group on this branch's menus routes to a
+                  Every {keyLabel} on this branch's menus routes to a
                   production unit. Nothing will be dropped.
                 </div>
               </div>
@@ -234,16 +239,19 @@ const KotCoverageSection = () => {
                   <p className="font-semibold mb-1">
                     {audit.uncovered_item_total} item
                     {audit.uncovered_item_total === 1 ? '' : 's'} in{' '}
-                    {uncovered.length} group
+                    {uncovered.length} {keyLabel}
                     {uncovered.length === 1 ? '' : 's'} will NOT reach any
                     screen.
                   </p>
                   <p>
-                    This profile is in <strong>URY Production Unit</strong>{' '}
-                    mode, so an item whose group belongs to no production unit
+                    This profile is in{' '}
+                    <strong>
+                      {byCourse ? 'Menu Course' : 'ExPOS Production Unit'}
+                    </strong>{' '}
+                    mode, so an item whose {keyLabel} belongs to no production unit
                     gets no ticket at all. It still bills and prints on the
                     receipt — it just never appears in the kitchen or bar, with
-                    no error shown. Add the group(s) below to the right
+                    no error shown. Add the ones marked below to the right
                     production unit in the desk.
                   </p>
                 </div>
@@ -257,8 +265,8 @@ const KotCoverageSection = () => {
                   <span className="font-semibold">
                     {emptyProductions.map((p) => p.production).join(', ')}
                   </span>{' '}
-                  {emptyProductions.length === 1 ? 'has' : 'have'} no item
-                  groups configured, so {emptyProductions.length === 1 ? 'it' : 'they'}{' '}
+                  {emptyProductions.length === 1 ? 'has' : 'have'} no{' '}
+                  {keyLabel}s configured, so {emptyProductions.length === 1 ? 'it' : 'they'}{' '}
                   will never receive an order.
                 </div>
               </div>
@@ -268,7 +276,9 @@ const KotCoverageSection = () => {
               <table className="w-full text-sm">
                 <thead>
                   <tr className="text-left text-xs uppercase tracking-wide text-gray-500 border-b border-gray-200">
-                    <th className="py-2 pr-3 font-medium">Item Group</th>
+                    <th className="py-2 pr-3 font-medium">
+                      {byCourse ? 'Menu Course' : 'Item Group'}
+                    </th>
                     <th className="py-2 pr-3 font-medium">Items</th>
                     <th className="py-2 pr-3 font-medium">Goes To</th>
                     <th className="py-2 font-medium">Status</th>

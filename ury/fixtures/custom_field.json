@@ -7412,7 +7412,7 @@
     "collapsible": 0, "collapsible_depends_on": null, "columns": 0,
     "default": "Menu Course",
     "depends_on": "eval:doc.custom_print_mode != 'Disabled'",
-    "description": "Controls how ExPOSMosaic (the Kitchen Display System) groups KOTs into separate screens. 'Menu Course' (default) groups by the item's course department (Food/Drinks/Other) — one KOT per order holds all items and KDS URLs are /ExPOSMosaic/Food, /ExPOSMosaic/Drinks, /ExPOSMosaic/Other, /ExPOSMosaic/All. 'ExPOS Production Unit' uses the legacy multi-KOT-per-order flow where each order is split into separate KOTs by Production Unit (one per configured station) — KDS URLs are /ExPOSMosaic/<production-name>. Switch to Production Unit mode if you already have ExPOS Production Units configured and need distinct per-station KDS screens that never see each other's items. Existing KOTs are unaffected by a mode change — only new orders follow the new mode.",
+    "description": "Controls how the kitchen display splits orders into screens, one screen per ExPOS Production Unit (/Mosaic/<unit name>). ExPOS Production Unit: items go to the unit whose Item Groups table lists their item group. Menu Course: items go to the unit whose Menu Courses table lists their menu course. An item no unit claims gets no kitchen ticket; check POS > Settings > Kitchen / Bar Routing. In Menu Course mode, until a unit on the branch has menu courses, orders show on /Mosaic/Food, Drinks, Other and All by the course's department. Only new orders follow a change.",
     "docstatus": 0, "doctype": "Custom Field", "dt": "POS Profile",
     "fieldname": "custom_kds_routing_mode", "fieldtype": "Select",
     "hidden": 0, "ignore_user_permissions": 0, "ignore_xss_filter": 0,

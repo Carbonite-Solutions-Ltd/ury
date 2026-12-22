@@ -6,20 +6,19 @@ from frappe.model.document import Document
 
 class URYProductionUnit(Document):
 	def validate(self):
-		self._dedupe_users()
+		self._dedupe("users", "user")
+		self._dedupe("menu_courses", "menu_course")
 
-	def _dedupe_users(self):
-		"""Drop blank and repeated rows from the Screen Access table.
-
-		A user listed twice is harmless to the access check, but it clutters
-		the table and makes "who can open this screen" harder to read.
-		"""
+	def _dedupe(self, table, field):
+		"""Drop blank and repeated rows, which only clutter the table."""
+		rows = self.get(table) or []
 		seen = set()
 		kept = []
-		for row in self.get("users") or []:
-			if not row.user or row.user in seen:
+		for row in rows:
+			value = row.get(field)
+			if not value or value in seen:
 				continue
-			seen.add(row.user)
+			seen.add(value)
 			kept.append(row)
-		if len(kept) != len(self.get("users") or []):
-			self.set("users", kept)
+		if len(kept) != len(rows):
+			self.set(table, kept)
